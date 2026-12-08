@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.9).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.10).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -377,6 +377,7 @@ end
 -- walked, stops it when its movement is spent, and ends enemy turns on time.
 function BG5E_Turn_Tick()
     state.tickSeen = true
+    if BG5E_SelfTest_Tick then pcall(BG5E_SelfTest_Tick) end
     if not state.active then return false end
     local ok, err = pcall(function()
         local sprite = spriteAt(state.index)
@@ -483,6 +484,7 @@ end
 -- hit through unchanged.
 if EEex_Sprite_AddBlockWeaponHitListener then
     EEex_Sprite_AddBlockWeaponHitListener(function(context)
+        if state.active then state.hits = (state.hits or 0) + 1 end
         if state.active and BG5E.turn.logHits then
             say(string.format("weapon hit: %s -> %s",
                 nameOf(context.attackingSprite), nameOf(context.targetSprite)))
@@ -501,3 +503,11 @@ if EEex_Menu_AddMainFileLoadedListener then
     EEex_GameState_AddInitializedListener(pushTickMenu)
     EEex_Menu_AddAfterMainFileReloadedListener(pushTickMenu)
 end
+
+-- Internals shared with the self-test (M_bg5ets.lua).
+BG5E.turn._state = state
+BG5E.turn._cancel = cancelCurrentAction
+BG5E.turn._sideOf = sideOf
+BG5E.turn._nameOf = nameOf
+BG5E.turn._spriteAt = spriteAt
+BG5E.turn._gameTime = gameTime
