@@ -320,7 +320,7 @@ local SCRIPT = {
         if ctx.walkTo then tx, ty = ctx.walkTo.x, ctx.walkTo.y end
         out(string.format("Walk order: from %d,%d to %d,%d", me.m_pos.x, me.m_pos.y, tx, ty))
         try("order move", function()
-            EEex_Action_QueueResponseStringOnAIBase(string.format("MoveToPoint([%d.%d])", tx, ty), me)
+            T._order(me, string.format("MoveToPoint([%d.%d])", tx, ty))
         end)
         return 7000
     end,
@@ -540,22 +540,34 @@ function BG5E_Auto_Tick()
             if waited > 40000 then quitGame("no living hostile creature found within 40 s") end
             return
         end
-        -- Repeat the walk order every three seconds, to the target's current spot.
+        -- Give the walk order once; give it again only to a member who has
+        -- stopped short (checked every three seconds). No clearing in between.
         if not auto.lastOrder or now() - auto.lastOrder > 3000 then
+            local first = not auto.lastOrder
             auto.lastOrder = now()
             for _, member in ipairs(party) do
-                BG5E.turn._clear(member)
-                pcall(EEex_Action_QueueResponseStringOnAIBase,
-                    string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), member)
+                local idle = false
+                pcall(function()
+                    idle = member.m_curAction.m_actionID == 0 and member.m_queuedActions.m_nCount == 0
+                end)
+                if first or idle then
+                    BG5E.turn._order(member,
+                        string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y))
+                end
             end
         end
         if d < 400 or waited > 60000 then
             for _, member in ipairs(party) do BG5E.turn._clear(member) end
             out(string.format("AUTO arrived: target now at %d px after %.1f s", d, waited / 1000))
             auto.leader = leader
-            setStage("test")
-            BG5E.selftest(leader, true, auto.home)
+            setStage("settle")
         end
+
+    elseif stage == "settle" then
+        -- Let the cleared queues drain before the test gives its own orders.
+        if waited < 600 then return end
+        setStage("test")
+        BG5E.selftest(auto.leader, true, auto.home)
 
     elseif stage == "test" then
         if steps then return end -- self-test still running

@@ -82,12 +82,51 @@ local function shiftDurations(sprite, ticks)
 end
 
 -- Empties the creature's whole action queue and ends what it is doing.
--- (Ending only the current action lets the next queued order start at once.)
+-- For a quarter of a second every action the creature starts is turned into
+-- NoAction (see the started-action listener), which drains the queue.
+-- (The script action ClearActions also swallowed orders given afterwards.)
+local DRAIN_MS = 250
+local draining, pendingOrders = {}, {}
 local function clearAllActions(sprite)
-    pcall(EEex_Action_ExecuteResponseStringOnAIBaseInstantly, "ClearActions(Myself)", sprite)
     pcall(function()
+        draining[sprite.m_id] = Infinity_GetClockTicks() + DRAIN_MS
         if sprite.m_curAction.m_actionID ~= 0 then sprite.m_curAction.m_actionID = 0 end
     end)
+end
+
+local function isDraining(sprite)
+    local untilTick = draining[sprite.m_id]
+    if not untilTick then return false end
+    if Infinity_GetClockTicks() < untilTick then return true end
+    draining[sprite.m_id] = nil
+    return false
+end
+
+-- Queues a script order; if the creature's queue is being drained, the order
+-- waits until that is over.
+local function giveOrder(sprite, text)
+    if isDraining(sprite) then
+        table.insert(pendingOrders, { id = sprite.m_id, text = text, at = draining[sprite.m_id] + 30 })
+    else
+        pcall(EEex_Action_QueueResponseStringOnAIBase, text, sprite)
+    end
+end
+
+local function flushOrders()
+    if #pendingOrders == 0 then return end
+    local clock, keep = Infinity_GetClockTicks(), {}
+    for _, item in ipairs(pendingOrders) do
+        if clock >= item.at then
+            local sprite = EEex_GameObject_Get(item.id)
+            if sprite and EEex_GameObject_IsSprite(sprite) then
+                draining[item.id] = nil
+                pcall(EEex_Action_QueueResponseStringOnAIBase, item.text, sprite)
+            end
+        else
+            table.insert(keep, item)
+        end
+    end
+    pendingOrders = keep
 end
 
 -- Turns whatever the creature is doing into NoAction, which finishes at once.
@@ -425,8 +464,7 @@ local function startEnemyTurn(sprite)
     end
     local result = wantAttack(sprite, target)
     if result == "pending" then
-        pcall(EEex_Action_QueueResponseStringOnAIBase,
-            string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), sprite)
+        giveOrder(sprite, string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y))
     else
         state.endAt = Infinity_GetClockTicks() + 1300 -- let the swing play out
     end
@@ -558,7 +596,8 @@ function BG5E.turn.start(anchorSprite)
 
         add(anchor)
         for _, other in ipairs(EEex_Sprite_GetAllOfTypeStringInRange(anchor, "[ANYONE]", RANGE, false, false)) do
-            if EEex_GameObject_IsSprite(other) then add(other) end
+            -- Bystanders (neutral allegiance) take no turns.
+            if EEex_GameObject_IsSprite(other) and sideOf(other) ~= "neutral" then add(other) end
         end
 
         table.sort(order, function(a, b) return a.roll > b.roll end)
@@ -667,6 +706,7 @@ end
 -- walked, stops it when its movement is spent, and ends enemy turns on time.
 function BG5E_Turn_Tick()
     state.tickSeen = true
+    pcall(flushOrders)
     if BG5E_Auto_Tick then pcall(BG5E_Auto_Tick) end
     if BG5E_SelfTest_Tick then pcall(BG5E_SelfTest_Tick) end
     if not state.active then return false end
@@ -797,6 +837,10 @@ end
 -- for the acting creature once its movement is spent.
 if EEex_Action_AddSpriteStartedActionListener then
     EEex_Action_AddSpriteStartedActionListener(function(sprite, action)
+        if isDraining(sprite) then
+            action.m_actionID = 0
+            return
+        end
         if not state.active then return end
         local id = action.m_actionID
         if id == 0 then return end
@@ -866,6 +910,7 @@ end
 BG5E.turn._state = state
 BG5E.turn._cancel = cancelCurrentAction
 BG5E.turn._clear = clearAllActions
+BG5E.turn._order = giveOrder
 BG5E.turn._sideOf = sideOf
 BG5E.turn._nameOf = nameOf
 BG5E.turn._spriteAt = spriteAt
