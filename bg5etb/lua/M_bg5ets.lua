@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.13).
+-- Turn-Based 5e: automated self-test (v0.0.14).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -452,23 +452,40 @@ function BG5E_Auto_Tick()
         local leader = party[1]
         if not leader then quitGame("no party member found") return end
         if worldScreen:CheckIfPaused() then EEex_GameState_TogglePause(false) end
-        local target, d = nearestHostile(leader)
+        -- Keep walking to the hostile we picked first; search again only if
+        -- it has died or vanished.
+        local target, d = nil, nil
+        if auto.targetId then
+            local sprite = EEex_GameObject_Get(auto.targetId)
+            if sprite and EEex_GameObject_IsSprite(sprite)
+                and EEex_BAnd(sprite.m_baseStats.m_generalState, 0xFC0) == 0 then
+                target, d = sprite, distance(leader, sprite)
+            end
+        end
         if not target then
-            if waited > 5000 then quitGame("no hostile creature within reach of the party") end
+            target, d = nearestHostile(leader)
+            if target then
+                auto.targetId, auto.lastOrder = target.m_id, nil
+                out(string.format("AUTO target: %s at %d px; party of %d walking there",
+                    BG5E.turn._nameOf(target), d, #party))
+            end
+        end
+        if not target then
+            if waited > 40000 then quitGame("no living hostile creature found within 40 s") end
             return
         end
-        if not auto.ordered then
-            auto.ordered = true
-            out(string.format("AUTO nearest hostile: %s at %d px; party of %d walking there",
-                BG5E.turn._nameOf(target), d, #party))
+        -- Repeat the walk order every three seconds, to the target's current spot.
+        if not auto.lastOrder or now() - auto.lastOrder > 3000 then
+            auto.lastOrder = now()
             for _, member in ipairs(party) do
+                BG5E.turn._cancel(member, false)
                 pcall(EEex_Action_QueueResponseStringOnAIBase,
                     string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), member)
             end
         end
-        if d < 380 or waited > 25000 then
+        if d < 400 or waited > 60000 then
             for _, member in ipairs(party) do BG5E.turn._cancel(member, false) end
-            out(string.format("AUTO arrived: nearest hostile now at %d px after %.1f s", d, waited / 1000))
+            out(string.format("AUTO arrived: target now at %d px after %.1f s", d, waited / 1000))
             auto.leader = leader
             setStage("test")
             BG5E.selftest(leader, true)
