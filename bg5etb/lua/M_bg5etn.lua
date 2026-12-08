@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.15).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.16).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -45,6 +45,7 @@ BG5E.turn.logHits = true
 BG5E.turn.freezeMode = "hold"
 BG5E.turn.autoPause = false
 BG5E.turn.roundDurations = true
+BG5E.turn.pauseHeld = true -- also suspend held creatures (opcode 165)
 BG5E.turn.lingerMs = 1000 -- keep running this long after an order finishes
 
 local TAG = "BG5ETRN"
@@ -162,6 +163,29 @@ local function applyRooted(sprite)
     })
 end
 
+-- Suspends the creature for one second (opcode 165, Pause Target): its scripts
+-- and actions stop, so it stands idle instead of straining against the root.
+-- Renewed by the tick like the root.
+local function applyPaused(sprite)
+    EEex_GameObject_ApplyEffect(sprite, {
+        ["effectID"]     = 165,
+        ["effectAmount"] = 1,
+        ["dwFlags"]      = 1,
+        ["targetType"]   = 1,
+        ["durationType"] = 0,
+        ["duration"]     = 1,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+        ["m_sourceRes"]  = TAG,
+    })
+end
+
+local SEQ_READY = 7 -- standing idle
+
+local function standIdle(sprite)
+    pcall(function() sprite:SetSequence(SEQ_READY) end)
+end
+
 local function removeOurEffects(sprite)
     EEex_GameObject_ApplyEffect(sprite, {
         ["effectID"]     = 321,
@@ -203,6 +227,7 @@ local function holdOthers(actingId)
             if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
                 entry.held = true
                 cancelCurrentAction(other, false)
+                standIdle(other)
             end
         end
     end
@@ -443,6 +468,7 @@ function BG5E_Turn_Tick()
                         local other = EEex_GameObject_Get(entry.id)
                         if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
                             applyRooted(other)
+                            if BG5E.turn.pauseHeld then applyPaused(other) end
                         end
                     end
                 end
@@ -495,6 +521,8 @@ if EEex_Action_AddSpriteStartedActionListener then
         end
         if state.mode == "hold" and state.ids[sprite.m_id] then
             action.m_actionID = 0
+            state.cancels = (state.cancels or 0) + 1
+            standIdle(sprite)
         end
     end)
 end

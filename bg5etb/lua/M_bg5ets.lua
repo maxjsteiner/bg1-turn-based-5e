@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.15).
+-- Turn-Based 5e: automated self-test (v0.0.16).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -203,10 +203,19 @@ local SCRIPT = {
             end
         end
         ctx.hits0, ctx.partyBefore = T._state.hits or 0, partyHp()
+        ctx.cancels0 = T._state.cancels or 0
         return 4000
     end,
     function()
         local worst, mover, busy = 0, "nobody", {}
+        local seqList = {}
+        for _, item in ipairs(everyone()) do
+            if ctx.spots[item.sprite.m_id] then
+                table.insert(seqList, item.entry.name .. "=" .. sequence(item.sprite))
+            end
+        end
+        out(string.format("Held creatures after 4 s: animation sequences {%s} (7 = standing, 10 = walking); actions cancelled in that time: %d (0 means their scripts are truly suspended)",
+            table.concat(seqList, ", "), (T._state.cancels or 0) - ctx.cancels0))
         for _, item in ipairs(everyone()) do
             local spot = ctx.spots[item.sprite.m_id]
             if spot then
