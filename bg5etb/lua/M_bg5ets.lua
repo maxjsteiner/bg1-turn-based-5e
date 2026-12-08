@@ -258,7 +258,6 @@ local SCRIPT = {
                 if id ~= 0 then table.insert(busy, item.entry.name .. "=" .. id) end
             end
         end
-        out("Standing-pose call: " .. tostring(T._state.seqNote))
         out(string.format("TEST others stay put (4 s): largest move %d px by %s (want 0); still running actions: {%s}; party HP %d -> %d; hits %d",
             worst, mover, table.concat(busy, ", "), ctx.partyBefore, partyHp(), (T._state.hits or 0) - ctx.hits0))
         -- 3. Durations stand still during a turn.

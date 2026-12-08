@@ -234,8 +234,6 @@ local SEQ_READY = 7 -- standing idle
 -- failed silently in 0.0.16, so its error is kept for the self-test and the
 -- Set Animation Sequence effect (opcode 138) is applied as well.
 local function standIdle(sprite)
-    local ok, err = pcall(function() sprite:SetSequence(SEQ_READY) end)
-    if not ok then state.seqNote = tostring(err) else state.seqNote = "SetSequence call succeeded" end
     pcall(EEex_GameObject_ApplyEffect, sprite, {
         ["effectID"]     = 138,
         ["dwFlags"]      = SEQ_READY,
@@ -760,6 +758,12 @@ function BG5E_Turn_Tick()
             state.outOfMovement = true
             state.lastPulse = 0
             clearAllActions(sprite)
+            -- One short pause pulse makes the engine drop the walk path, so
+            -- the standing pose can take (as it does for held creatures).
+            if state.mode == "hold" then
+                pcall(applyPaused, sprite)
+                pcall(standIdle, sprite)
+            end
             say(nameOf(sprite) .. " is out of movement.")
         end
         -- Renew the one-second roots: on everyone who is held, and on the
