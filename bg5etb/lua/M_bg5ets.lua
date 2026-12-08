@@ -564,7 +564,15 @@ function BG5E_Auto_Tick()
 
     elseif stage == "settle" then
         -- Let the cleared queues drain before the test gives its own orders.
+        -- and wait until nobody in the party is still walking (8 s at most).
         if waited < 600 then return end
+        local sum = 0
+        for _, member in ipairs(partyMembers()) do sum = sum + member.m_pos.x * 7 + member.m_pos.y end
+        if sum ~= auto.settleSum then
+            auto.settleSum, auto.settleAt = sum, now()
+        end
+        if now() - auto.settleAt < 700 and waited < 8000 then return end
+        out(string.format("AUTO settled after %.1f s", waited / 1000))
         setStage("test")
         BG5E.selftest(auto.leader, true, auto.home)
 

@@ -522,7 +522,7 @@ local function beginTurn(sprite, previous)
     state.lastX, state.lastY = sprite.m_pos.x, sprite.m_pos.y
     state.movedFeet = 0
     state.outOfMovement = false
-    state.stop, state.rootFallback = nil, nil
+    state.stop, state.rootFallback, state.stopPass, state.stopPassSeen = nil, nil, nil, nil
     state.enemyDeadline = nil
     state.lastBusy = 0 -- a party turn starts paused, waiting for an order
     state.attacksLeft = 1
@@ -768,38 +768,42 @@ function BG5E_Turn_Tick()
             state.lastPulse = 0
             clearAllActions(sprite)
             say(nameOf(sprite) .. " is out of movement.")
-            -- Setting the action id to 0 does not stop a walk under way.
-            -- Try ways of making the engine drop the path, one at a time.
-            state.stop = { stage = 1, at = Infinity_GetClockTicks() + 400, x = x, y = y }
-            local ok, err = pcall(function() sprite:virtual_ClearActions(false) end)
-            note(string.format("STOP try 1 virtual_ClearActions(false): %s; %s",
-                ok and "no error" or tostring(err), pathText(sprite)))
-            pcall(standIdle, sprite)
+            -- Setting the action id to 0 does not stop a walk under way, and
+            -- neither do ClearActions or the path fields (0.0.26 to 0.0.28).
+            -- Try replacing the walk with a new order to the spot it stands on.
+            state.stop = { stage = 1, at = Infinity_GetClockTicks() + 700, x = x, y = y }
+            state.stopPass = sprite.m_id
+            giveOrder(sprite, string.format("MoveToPoint([%d.%d])", x, y))
+            note(string.format("STOP try 1 MoveToPoint to own position %d,%d; %s", x, y, pathText(sprite)))
         end
         if state.stop and state.outOfMovement and Infinity_GetClockTicks() >= state.stop.at then
             local stop = state.stop
             local moved = math.abs(x - stop.x) + math.abs(y - stop.y)
-            if moved <= 4 then
-                note(string.format("STOP try %d worked: moved %d px in 0.4 s; sequence %s; %s",
-                    stop.stage, moved, tostring(sprite.m_nSequence), pathText(sprite)))
-                state.stop = nil
-            elseif stop.stage == 1 then
-                local ok, err = pcall(function() sprite.m_currPath = sprite.m_nPath end)
-                note(string.format("STOP try 1 failed (moved %d px). Try 2 m_currPath = m_nPath: %s; %s",
-                    moved, ok and "no error" or tostring(err), pathText(sprite)))
-                state.stop = { stage = 2, at = Infinity_GetClockTicks() + 400, x = x, y = y }
-            elseif stop.stage == 2 then
-                local ok, err = pcall(function()
-                    sprite.m_posDest.x, sprite.m_posDest.y = sprite.m_pos.x, sprite.m_pos.y
-                end)
-                note(string.format("STOP try 2 failed (moved %d px). Try 3 m_posDest = m_pos: %s; %s",
-                    moved, ok and "no error" or tostring(err), pathText(sprite)))
-                state.stop = { stage = 3, at = Infinity_GetClockTicks() + 400, x = x, y = y }
+            local recent = math.abs(x - (stop.px or x)) + math.abs(y - (stop.py or y))
+            if stop.settling then
+                if recent <= 2 then
+                    note(string.format("STOP try %d worked: %d px after the order, standing still now; sequence %s; pass action id %s; %s",
+                        stop.stage, moved, tostring(sprite.m_nSequence), tostring(state.stopPassSeen), pathText(sprite)))
+                    pcall(standIdle, sprite)
+                    state.stop, state.stopPass = nil, nil
+                elseif stop.stage == 1 then
+                    note(string.format("STOP try 1 failed (%d px in the last 0.3 s; pass action id %s). Try 2 JumpToPoint to own position.",
+                        recent, tostring(state.stopPassSeen)))
+                    state.stopPassSeen = nil
+                    state.stopPass = sprite.m_id
+                    giveOrder(sprite, string.format("JumpToPoint([%d.%d])", x, y))
+                    state.stop = { stage = 2, at = Infinity_GetClockTicks() + 500, x = x, y = y }
+                else
+                    note(string.format("STOP try 2 failed (%d px in the last 0.3 s; pass action id %s). Falling back to the root.",
+                        recent, tostring(state.stopPassSeen)))
+                    state.rootFallback = true
+                    state.lastPulse = 0
+                    state.stop, state.stopPass = nil, nil
+                end
             else
-                note(string.format("STOP try 3 failed (moved %d px). Falling back to the root.", moved))
-                state.rootFallback = true
-                state.lastPulse = 0
-                state.stop = nil
+                -- Measure over a further 0.3 s whether it still moves.
+                stop.settling, stop.px, stop.py = true, x, y
+                stop.at = Infinity_GetClockTicks() + 300
             end
         end
         -- Renew the one-second roots: on everyone who is held, and on the
@@ -828,7 +832,7 @@ function BG5E_Turn_Tick()
 
         if state.outOfMovement then
             -- Stop the walk itself, so the creature does not march in place.
-            cancelCurrentAction(sprite, true)
+            if not state.stop then cancelCurrentAction(sprite, true) end
             -- and put the walking animation back to standing.
             local okSeq, seq = pcall(function() return sprite.m_nSequence end)
             local clockNow = Infinity_GetClockTicks()
@@ -887,6 +891,11 @@ if EEex_Action_AddSpriteStartedActionListener then
         local id = action.m_actionID
         if id == 0 then return end
         local acting = state.order[state.index]
+        if state.stopPass == sprite.m_id then
+            -- The order that is meant to replace a walk under way.
+            state.stopPass, state.stopPassSeen = nil, id
+            return
+        end
         if acting and sprite.m_id == acting.id then
             -- On an enemy's turn only the walk we ordered is allowed; its own
             -- script must not act.
