@@ -199,6 +199,14 @@ local SCRIPT = {
         for _, entry in ipairs(state.order) do
             out(string.format("  order: %s (%s) roll %d", entry.name, entry.side, entry.roll))
         end
+        local seen = {}
+        for _, entry in ipairs(state.order) do
+            local sprite = EEex_GameObject_Get(entry.id)
+            local ok, value = pcall(EEex_Sprite_GetStat, sprite, 147)
+            table.insert(seen, entry.name .. "=" .. tostring(ok and value or "?"))
+        end
+        out(string.format("VISION: setting %s; first creature's sight stat (147) before: %s; now: {%s}",
+            tostring(T.visionRange), tostring(state.visionBefore), table.concat(seen, ", ")))
         ctx.guard = 0
         return 0
     end,

@@ -52,6 +52,8 @@ BG5E.turn.pauseHeld = true -- also suspend held creatures (opcode 165)
 BG5E.turn.lingerMs = 1000 -- keep running this long after an order finishes
 
 local TAG = "BG5ETRN"
+local VISION_TAG = "BG5EVIS"
+local OUR_TAGS = { [TAG] = true, [VISION_TAG] = true }
 local TURN_SECONDS = 600 -- long enough that a turn never times out by itself
 local RANGE = 448        -- roughly one screen
 local PX_PER_FOOT_X = 16 -- engine convention: 16 pixels across is one foot
@@ -78,7 +80,7 @@ end
 -- Our own helper effects are left alone.
 local function shiftDurations(sprite, ticks)
     EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
-        if effect.m_durationType == TIMED_ABSOLUTE and string.upper(effect.m_sourceRes:get()) ~= TAG then
+        if effect.m_durationType == TIMED_ABSOLUTE and not OUR_TAGS[string.upper(effect.m_sourceRes:get())] then
             effect.m_duration = effect.m_duration + ticks
         end
     end)
@@ -212,6 +214,32 @@ local function applyRooted(sprite)
         ["sourceTarget"] = sprite.m_id,
         ["m_sourceRes"]  = TAG,
     })
+end
+
+-- Sight range (experiment, Max 2026-12-08). The engine default is 14 and the
+-- fog of war is said to reveal up to 23. Opcode 262, mode 1 = set the value.
+BG5E.turn.visionRange = 23 -- nil or 0 leaves sight alone
+local function applyVision(sprite)
+    local range = BG5E.turn.visionRange
+    if not range or range <= 0 then return end
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 262,
+        ["effectAmount"] = range,
+        ["dwFlags"]      = 1,
+        ["targetType"]   = 1,
+        ["durationType"] = 0,
+        ["duration"]     = 120,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+        ["m_sourceRes"]  = VISION_TAG,
+    })
+end
+
+local function visionAll()
+    for _, entry in ipairs(state.order or {}) do
+        local sprite = EEex_GameObject_Get(entry.id)
+        if sprite and EEex_GameObject_IsSprite(sprite) then applyVision(sprite) end
+    end
 end
 
 -- Suspends the creature for one second (opcode 165, Pause Target): its scripts
@@ -624,6 +652,11 @@ function BG5E.turn.start(anchorSprite)
         state.ids = {}
         for _, entry in ipairs(order) do state.ids[entry.id] = true end
         state.lastGameTime = gameTime()
+        state.order = order
+        local okV, before = pcall(EEex_Sprite_GetStat, anchor, 147)
+        state.visionBefore = okV and before or "?"
+        visionAll()
+        state.lastVision = Infinity_GetClockTicks()
         -- Party AI off while turn mode is on, so characters only follow orders.
         state.partyAiWasOn = nil
         pcall(function()
@@ -675,7 +708,7 @@ function BG5E.turn.effects()
         if not sprite then say("Select exactly one character first.") return end
         local now, count = gameTime(), 0
         EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
-            if effect.m_durationType == TIMED_ABSOLUTE and string.upper(effect.m_sourceRes:get()) ~= TAG then
+            if effect.m_durationType == TIMED_ABSOLUTE and not OUR_TAGS[string.upper(effect.m_sourceRes:get())] then
                 count = count + 1
                 say(string.format("  effect %d from %s: %.1f rounds left", effect.m_effectId,
                     effect.m_sourceRes:get(), (effect.m_duration - now) / TICKS_PER_ROUND))
@@ -813,6 +846,10 @@ function BG5E_Turn_Tick()
         end
         -- Renew the one-second roots: on everyone who is held, and on the
         -- acting creature once its movement is spent.
+        if Infinity_GetClockTicks() - (state.lastVision or 0) > 60000 then
+            state.lastVision = Infinity_GetClockTicks()
+            visionAll()
+        end
         local clock = Infinity_GetClockTicks()
         if clock - (state.lastPulse or 0) > 600 then
             state.lastPulse = clock
