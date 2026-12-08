@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.10).
+-- Turn-Based 5e: automated self-test (v0.0.11).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -10,7 +10,7 @@
 
 BG5E = BG5E or {}
 
-local T = BG5E.turn
+local T = BG5E.turn -- looked up again when the test starts, in case this file loaded first
 local lines = {}
 local run = nil -- the running coroutine
 local wakeAt = 0
@@ -257,6 +257,7 @@ local function script()
 end
 
 function BG5E.selftest()
+    T = BG5E.turn
     if run then
         Infinity_DisplayString("[BG5e test] already running")
         return
