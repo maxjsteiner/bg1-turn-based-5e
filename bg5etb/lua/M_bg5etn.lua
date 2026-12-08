@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.7).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.8).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -17,6 +17,15 @@
 --     ends by itself after BG5E.turn.enemySeconds. Space ends it early.
 --   * Neutral bystanders are skipped.
 --
+-- Two ways of freezing the creatures that are not acting:
+--   BG5E.turn.freezeMode = "hold"      (default) pins them in place and cancels
+--                                      their actions. Time keeps flowing, so
+--                                      arrows and spells fly normally.
+--   BG5E.turn.freezeMode = "timestop"  the earlier method. Projectiles hang.
+-- Set it before BG5E.turn.start().
+--
+-- The mode also ends any pause, because pausing has no purpose here.
+--
 -- Still experimental: every weapon hit is logged so we can see whether the
 -- engine rolls to hit normally while others are frozen.
 
@@ -26,6 +35,7 @@ BG5E.turn = BG5E.turn or {}
 BG5E.turn.speedFeet = 30
 BG5E.turn.enemySeconds = 6
 BG5E.turn.logHits = true
+BG5E.turn.freezeMode = "hold"
 
 local TAG = "BG5ETRN"
 local TURN_SECONDS = 600 -- long enough that a turn never times out by itself
@@ -36,8 +46,23 @@ local PX_PER_FOOT_Y = 12 -- and 12 pixels up or down, because of the camera angl
 local state = {
     active = false, order = {}, index = 0, round = 0,
     lastX = nil, lastY = nil, movedFeet = 0, outOfMovement = false,
-    enemyDeadline = nil,
+    enemyDeadline = nil, mode = "hold", ids = {},
 }
+
+-- Actions that walk somewhere: MoveToObject, MoveToPoint, MoveToPointNoRecticle,
+-- MoveToPointNoInterrupt, MoveToObjectNoInterrupt.
+local MOVE_ACTIONS = { [22] = true, [23] = true, [90] = true, [207] = true, [208] = true }
+
+-- Turns whatever the creature is doing into NoAction, which finishes at once.
+local function cancelCurrentAction(sprite, onlyMoves)
+    pcall(function()
+        local action = sprite.m_curAction
+        local id = action.m_actionID
+        if id ~= 0 and (not onlyMoves or MOVE_ACTIONS[id]) then
+            action.m_actionID = 0
+        end
+    end)
+end
 
 local function say(message)
     Infinity_DisplayString("[BG5e] " .. tostring(message))
@@ -137,9 +162,33 @@ local function printOrder()
     end
 end
 
+-- Hold mode: pin every listed creature except the acting one and cancel what
+-- it is doing. The action listener below keeps cancelling whatever it tries.
+local function holdOthers(actingId)
+    for _, entry in ipairs(state.order) do
+        if entry.id == actingId then
+            entry.held = false
+        else
+            local other = EEex_GameObject_Get(entry.id)
+            if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
+                if not entry.held then
+                    applyRooted(other)
+                    entry.held = true
+                end
+                cancelCurrentAction(other, false)
+            end
+        end
+    end
+end
+
 local function beginTurn(sprite, previous)
-    if previous then removeOurEffects(previous) end
-    applyTimeStop(sprite, TURN_SECONDS)
+    if state.mode == "timestop" then
+        if previous then removeOurEffects(previous) end
+        applyTimeStop(sprite, TURN_SECONDS)
+    else
+        removeOurEffects(sprite)
+        holdOthers(sprite.m_id)
+    end
 
     state.lastX, state.lastY = sprite.m_pos.x, sprite.m_pos.y
     state.movedFeet = 0
@@ -214,11 +263,14 @@ function BG5E.turn.start()
             say("Tick was not running; started it now.")
         end
 
+        state.mode = (BG5E.turn.freezeMode == "timestop") and "timestop" or "hold"
+        state.ids = {}
+        for _, entry in ipairs(order) do state.ids[entry.id] = true end
         state.active = true
         state.order = order
         state.index = 0
         state.round = 1
-        say(string.format("Turn-based mode on: %d creatures.", #order))
+        say(string.format("Turn-based mode on (%s): %d creatures.", state.mode, #order))
         advance()
         printOrder()
     end)
@@ -255,8 +307,14 @@ function BG5E.turn.stop()
         local current = spriteAt(state.index)
         state.active = false
         state.enemyDeadline = nil
-        if current then
-            removeOurEffects(current)
+        for _, entry in ipairs(state.order) do
+            local sprite = EEex_GameObject_Get(entry.id)
+            if sprite and EEex_GameObject_IsSprite(sprite) then
+                removeOurEffects(sprite)
+            end
+            entry.held = false
+        end
+        if current and state.mode == "timestop" then
             -- A one-second Time Stop replaces the long one, in case removing the
             -- effect alone does not end the engine's freeze.
             applyTimeStop(current, 1)
@@ -271,6 +329,11 @@ function BG5E_Turn_Tick()
     state.tickSeen = true
     if not state.active then return false end
     local ok, err = pcall(function()
+        -- Pausing has no purpose in this mode, so undo any pause right away.
+        if worldScreen == e:GetActiveEngine() and worldScreen:CheckIfPaused() then
+            EEex_GameState_TogglePause(false)
+        end
+
         local sprite = spriteAt(state.index)
         if not sprite then
             advance() -- the acting creature died or left
@@ -287,6 +350,10 @@ function BG5E_Turn_Tick()
             state.outOfMovement = true
             applyRooted(sprite)
             say(nameOf(sprite) .. " is out of movement.")
+        end
+        if state.outOfMovement then
+            -- Stop the walk itself, so the creature does not march in place.
+            cancelCurrentAction(sprite, true)
         end
 
         if state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
@@ -312,6 +379,24 @@ if EEex_Key_AddPressedListener then
         if (okSpace and key == spaceKey) or (okEnd and key == endKey) then
             BG5E.turn.next()
             return true
+        end
+    end)
+end
+
+-- Cancels actions as they start: everything for held creatures, and walking
+-- for the acting creature once its movement is spent.
+if EEex_Action_AddSpriteStartedActionListener then
+    EEex_Action_AddSpriteStartedActionListener(function(sprite, action)
+        if not state.active then return end
+        local id = action.m_actionID
+        if id == 0 then return end
+        local acting = state.order[state.index]
+        if acting and sprite.m_id == acting.id then
+            if state.outOfMovement and MOVE_ACTIONS[id] then action.m_actionID = 0 end
+            return
+        end
+        if state.mode == "hold" and state.ids[sprite.m_id] then
+            action.m_actionID = 0
         end
     end)
 end
