@@ -1,0 +1,20 @@
+// Turn-Based 5e for Baldur's Gate: Enhanced Edition
+// Phase 0 skeleton: installs one Lua file. UNTESTED against a real install.
+BACKUP ~weidu_external/backup/bg5etb~
+SUPPORT ~the project repository~
+VERSION ~0.0.1~
+
+LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
+
+BEGIN @1 DESIGNATED 0
+LABEL ~bg5etb-core~
+REQUIRE_PREDICATE GAME_IS ~bgee~ @2
+
+// EEex is required at run time. For now this only warns, because the exact
+// way to detect EEex from WeiDU still has to be confirmed on a real install.
+ACTION_IF NOT (MOD_IS_INSTALLED ~EEex.tp2~ ~0~) BEGIN
+  WARN @3
+END
+
+// The Enhanced Edition loads every override/M_*.lua file at start-up.
+COPY ~bg5etb/lua/M_bg5etb.lua~ ~override~
