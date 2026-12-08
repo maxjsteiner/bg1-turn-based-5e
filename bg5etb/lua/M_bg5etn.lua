@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.17).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.18).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -182,8 +182,20 @@ end
 
 local SEQ_READY = 7 -- standing idle
 
+-- Puts the creature's animation back to standing. The direct engine call
+-- failed silently in 0.0.16, so its error is kept for the self-test and the
+-- Set Animation Sequence effect (opcode 138) is applied as well.
 local function standIdle(sprite)
-    pcall(function() sprite:SetSequence(SEQ_READY) end)
+    local ok, err = pcall(function() sprite:SetSequence(SEQ_READY) end)
+    if not ok then state.seqNote = tostring(err) else state.seqNote = "SetSequence call succeeded" end
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 138,
+        ["dwFlags"]      = SEQ_READY,
+        ["targetType"]   = 1,
+        ["durationType"] = 1,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+    })
 end
 
 local function removeOurEffects(sprite)

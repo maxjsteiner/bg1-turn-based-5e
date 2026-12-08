@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.17).
+-- Turn-Based 5e: automated self-test (v0.0.18).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -116,10 +116,10 @@ local function testEffectTicksLeft(sprite)
     return left
 end
 
-local function nearestPartyDistance(sprite)
+local function nearestSideDistance(sprite, side)
     local best = nil
     for _, item in ipairs(everyone()) do
-        if T._sideOf(item.sprite) == "party" then
+        if T._sideOf(item.sprite) == side and item.sprite.m_id ~= sprite.m_id then
             local dx, dy = item.sprite.m_pos.x - sprite.m_pos.x, item.sprite.m_pos.y - sprite.m_pos.y
             local d = math.sqrt(dx * dx + dy * dy)
             if not best or d < best then best = d end
@@ -137,6 +137,10 @@ local function effectList(sprite)
         end)
     end)
     return table.concat(parts, " ")
+end
+
+local function nearestPartyDistance(sprite)
+    return nearestSideDistance(sprite, "party")
 end
 
 -- Watching one hostile turn: which actions it runs and whether anyone is hurt.
@@ -254,6 +258,7 @@ local SCRIPT = {
                 if id ~= 0 then table.insert(busy, item.entry.name .. "=" .. id) end
             end
         end
+        out("Standing-pose call: " .. tostring(T._state.seqNote))
         out(string.format("TEST others stay put (4 s): largest move %d px by %s (want 0); still running actions: {%s}; party HP %d -> %d; hits %d",
             worst, mover, table.concat(busy, ", "), ctx.partyBefore, partyHp(), (T._state.hits or 0) - ctx.hits0))
         -- 3. Durations stand still during a turn.
@@ -290,6 +295,11 @@ local SCRIPT = {
     function()
         local me, state = ctx.me, T._state
         ctx.attackIds[actionId(me)] = true
+        if not ctx.attackEffects and ctx.attackEnd - Infinity_GetClockTicks() < 5000 then
+            ctx.attackEffects = true
+            out(string.format("Attacker 3 s into the attack: timed effects (opcode/source/ticks left): %s; distance to nearest hostile %d px; sequence %d",
+                effectList(me), nearestSideDistance(me, "hostile"), sequence(me)))
+        end
         if Infinity_GetClockTicks() < ctx.attackEnd then return 100, true end
         local ids = {}
         for id in pairs(ctx.attackIds) do table.insert(ids, tostring(id)) end
