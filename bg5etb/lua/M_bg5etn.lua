@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.19).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.20).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -261,7 +261,8 @@ BG5E.turn._log = {}
 
 local ATTACK_ACTIONS = { [3] = true, [94] = true, [98] = true, [105] = true, [134] = true }
 local MELEE_REACH_FEET = 7 -- 5 ft reach plus some body size
-local SEQ_ATTACK = 0
+local SEQ_SHOOT = 8
+local SEQ_SLASH = 11
 
 local function note(text)
     say(text)
@@ -299,6 +300,9 @@ local function weaponOf(sprite)
         end
         weapon.bonus = ability.damageDiceBonus
         weapon.known = true
+        weapon.info = string.format("slot %d ability %d type %d range %d dice %dd%d%+d",
+            equipment.m_selectedWeapon, equipment.m_selectedWeaponAbility, ability.type,
+            ability.range, ability.damageDiceCount, ability.damageDice, ability.damageDiceBonus)
     end)
     return weapon
 end
@@ -320,14 +324,24 @@ local function resolveAttack(attacker, target)
     local level = math.max(1, statOf(attacker, 34, 1))
     local proficiency = 2 + math.floor((math.min(level, 20) - 1) / 4)
     local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
-    local attackBonus = proficiency + abilityMod
+    -- Use whichever is better: the 5e-style bonus, or the creature's own THAC0
+    -- translated (THAC0 20 = +2). Keeps monsters with no ability scores sensible.
+    local fromThac0 = 22 - statOf(attacker, 7, 20)
+    local attackBonus = math.max(proficiency + abilityMod, fromThac0)
     local armorClass = 20 - statOf(target, 2, 10)
 
-    playSequence(attacker, SEQ_ATTACK)
+    playSequence(attacker, weapon.ranged and SEQ_SHOOT or SEQ_SLASH)
     state.idleAt = Infinity_GetClockTicks() + 900
     state.idleId = attacker.m_id
+    state.sampleAt = Infinity_GetClockTicks() + 250
 
     local roll = math.random(1, 20)
+    if BG5E.turn._forceRoll then
+        roll = BG5E.turn._forceRoll
+        BG5E.turn._forceRoll = nil
+    end
+    table.insert(BG5E.turn._log, string.format("%s weapon: %s", nameOf(attacker),
+        weapon.info or "could not be read, using 1d6 melee"))
     local total = roll + attackBonus
     local header = string.format("%s attacks %s (%s): d20 %d + %d = %d vs AC %d",
         nameOf(attacker), nameOf(target), weapon.ranged and "ranged" or "melee",
@@ -408,6 +422,15 @@ end
 -- Called every frame for the acting creature while own combat is on.
 local function combatTick(sprite)
     local clock = Infinity_GetClockTicks()
+    if state.sampleAt and clock >= state.sampleAt then
+        state.sampleAt = nil
+        local swinger = EEex_GameObject_Get(state.idleId)
+        if swinger and EEex_GameObject_IsSprite(swinger) then
+            local ok, seq = pcall(function() return swinger.m_nSequence end)
+            table.insert(BG5E.turn._log, string.format("%s animation 0.25 s after the attack: sequence %s",
+                nameOf(swinger), tostring(ok and seq)))
+        end
+    end
     if state.idleAt and clock >= state.idleAt then
         local swinger = EEex_GameObject_Get(state.idleId)
         if swinger and EEex_GameObject_IsSprite(swinger) and not isDead(swinger) then standIdle(swinger) end
@@ -685,7 +708,11 @@ function BG5E_Turn_Tick()
             cancelCurrentAction(sprite, true)
             -- and put the walking animation back to standing.
             local okSeq, seq = pcall(function() return sprite.m_nSequence end)
-            if okSeq and seq == 10 then standIdle(sprite) end
+            local clockNow = Infinity_GetClockTicks()
+            if okSeq and seq == 10 and clockNow - (state.lastIdleFix or 0) > 400 then
+                state.lastIdleFix = clockNow
+                standIdle(sprite)
+            end
         end
 
         if BG5E.turn.ownCombat and state.mode == "hold" then combatTick(sprite) end

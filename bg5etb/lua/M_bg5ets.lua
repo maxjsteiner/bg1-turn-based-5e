@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.19).
+-- Turn-Based 5e: automated self-test (v0.0.20).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -286,7 +286,8 @@ local SCRIPT = {
         ctx.hostile0, ctx.hits0 = hostileHp(), T._state.hits or 0
         ctx.ax, ctx.ay = me.m_pos.x, me.m_pos.y
         ctx.attackIds = {}
-        ctx.attackEnd = Infinity_GetClockTicks() + 8000
+        ctx.attackEnd = Infinity_GetClockTicks() + 4000
+        T._forceRoll = 20 -- make this one attack a certain (critical) hit, to prove the damage step
         try("order attack", function()
             EEex_Action_QueueResponseStringOnAIBase("Attack(NearestEnemyOf(Myself))", me)
         end)
@@ -295,16 +296,16 @@ local SCRIPT = {
     function()
         local me, state = ctx.me, T._state
         ctx.attackIds[actionId(me)] = true
-        if not ctx.attackEffects and ctx.attackEnd - Infinity_GetClockTicks() < 5000 then
+        if not ctx.attackEffects and ctx.attackEnd - Infinity_GetClockTicks() < 2500 then
             ctx.attackEffects = true
-            out(string.format("Attacker 3 s into the attack: timed effects (opcode/source/ticks left): %s; distance to nearest hostile %d px; sequence %d",
+            out(string.format("Attacker 1.5 s into the attack: timed effects (opcode/source/ticks left): %s; distance to nearest hostile %d px; sequence %d",
                 effectList(me), nearestSideDistance(me, "hostile"), sequence(me)))
         end
         if Infinity_GetClockTicks() < ctx.attackEnd then return 100, true end
         local ids = {}
         for id in pairs(ctx.attackIds) do table.insert(ids, tostring(id)) end
         table.sort(ids)
-        out(string.format("TEST attack for 8 s: action ids {%s}; walked %d px toward target; engine hits (blocked when own combat is on) %d; total enemy HP %d -> %d; out of movement: %s",
+        out(string.format("TEST attack (forced natural 20), 4 s: action ids {%s}; walked %d px toward target; engine hits (blocked when own combat is on) %d; total enemy HP %d -> %d; out of movement: %s",
             table.concat(ids, ","), math.abs(me.m_pos.x - ctx.ax) + math.abs(me.m_pos.y - ctx.ay),
             (state.hits or 0) - ctx.hits0, ctx.hostile0, hostileHp(), tostring(state.outOfMovement)))
         -- 5. Walk west until the movement budget is spent.
