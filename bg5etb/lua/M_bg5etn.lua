@@ -231,7 +231,7 @@ local function applyPaused(sprite)
     })
 end
 
-BG5E.turn.stopLeadFeet = 3
+BG5E.turn.stopLeadFeet = 4
 BG5E.turn.rootActor = false -- root the acting creature when its movement is spent
 local SEQ_READY = 7 -- standing idle
 
