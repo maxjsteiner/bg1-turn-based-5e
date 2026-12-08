@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.18).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.19).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -245,6 +245,191 @@ local function holdOthers(actingId)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Our own attack resolution (BG5E.turn.ownCombat, default true).
+--
+-- The engine no longer decides hits. When the acting creature attacks, the
+-- mod rolls d20 + attack bonus against the target's Armor Class, 5e style,
+-- applies the damage itself and plays the attack animation. One attack per
+-- turn for now. Numbers are first-pass placeholders derived from the game's
+-- own stats: AC = 20 - the game's AC; attack bonus = proficiency (from level)
+-- + Strength or Dexterity modifier; damage = the weapon's own dice + modifier.
+-- ---------------------------------------------------------------------------
+
+BG5E.turn.ownCombat = true
+BG5E.turn._log = {}
+
+local ATTACK_ACTIONS = { [3] = true, [94] = true, [98] = true, [105] = true, [134] = true }
+local MELEE_REACH_FEET = 7 -- 5 ft reach plus some body size
+local SEQ_ATTACK = 0
+
+local function note(text)
+    say(text)
+    table.insert(BG5E.turn._log, text)
+end
+
+local function statOf(sprite, id, default)
+    local ok, value = pcall(EEex_Sprite_GetStat, sprite, id)
+    if ok and type(value) == "number" then return value end
+    return default
+end
+
+local function abilityModifier(score)
+    if not score or score <= 0 then score = 10 end
+    return math.floor((score - 10) / 2)
+end
+
+local function feetBetween(a, b)
+    local dx = (a.m_pos.x - b.m_pos.x) / PX_PER_FOOT_X
+    local dy = (a.m_pos.y - b.m_pos.y) / PX_PER_FOOT_Y
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Reads the equipped weapon. Falls back to a plain 1d6 melee weapon when the
+-- engine structures cannot be read.
+local function weaponOf(sprite)
+    local weapon = { ranged = false, dice = 6, count = 1, bonus = 0, known = false }
+    pcall(function()
+        local equipment = sprite.m_equipment
+        local item = equipment.m_items:get(equipment.m_selectedWeapon)
+        local ability = item:GetAbility(equipment.m_selectedWeaponAbility)
+        weapon.ranged = ability.type == 2 or ability.type == 4
+        if ability.damageDice > 0 and ability.damageDiceCount > 0 then
+            weapon.dice, weapon.count = ability.damageDice, ability.damageDiceCount
+        end
+        weapon.bonus = ability.damageDiceBonus
+        weapon.known = true
+    end)
+    return weapon
+end
+
+local function playSequence(sprite, sequence)
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 138,
+        ["dwFlags"]      = sequence,
+        ["targetType"]   = 1,
+        ["durationType"] = 1,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+    })
+end
+
+-- One attack, resolved by us.
+local function resolveAttack(attacker, target)
+    local weapon = weaponOf(attacker)
+    local level = math.max(1, statOf(attacker, 34, 1))
+    local proficiency = 2 + math.floor((math.min(level, 20) - 1) / 4)
+    local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
+    local attackBonus = proficiency + abilityMod
+    local armorClass = 20 - statOf(target, 2, 10)
+
+    playSequence(attacker, SEQ_ATTACK)
+    state.idleAt = Infinity_GetClockTicks() + 900
+    state.idleId = attacker.m_id
+
+    local roll = math.random(1, 20)
+    local total = roll + attackBonus
+    local header = string.format("%s attacks %s (%s): d20 %d + %d = %d vs AC %d",
+        nameOf(attacker), nameOf(target), weapon.ranged and "ranged" or "melee",
+        roll, attackBonus, total, armorClass)
+
+    if roll == 1 or (roll ~= 20 and total < armorClass) then
+        note(header .. ": miss")
+        return false
+    end
+
+    local diceCount = weapon.count * (roll == 20 and 2 or 1)
+    local damage = weapon.bonus + abilityMod
+    for _ = 1, diceCount do damage = damage + math.random(1, weapon.dice) end
+    if damage < 1 then damage = 1 end
+
+    EEex_GameObject_ApplyEffect(target, {
+        ["effectID"]     = 12, -- damage
+        ["effectAmount"] = damage,
+        ["dwFlags"]      = 0,  -- crushing, normal
+        ["targetType"]   = 2,
+        ["durationType"] = 1,
+        ["sourceID"]     = attacker.m_id,
+        ["sourceTarget"] = target.m_id,
+    })
+    note(string.format("%s: %s for %d (%dd%d%+d)", header, roll == 20 and "CRITICAL HIT" or "hit",
+        damage, diceCount, weapon.dice, weapon.bonus + abilityMod))
+    return true
+end
+
+-- The acting creature wants to attack `target`: do it now if in reach,
+-- otherwise remember it and resolve when the creature gets there.
+-- Returns "done", "pending" or "refused".
+local function wantAttack(attacker, target)
+    if (state.attacksLeft or 0) <= 0 then
+        note(nameOf(attacker) .. " has already attacked this turn.")
+        return "refused"
+    end
+    local weapon = weaponOf(attacker)
+    if weapon.ranged or feetBetween(attacker, target) <= MELEE_REACH_FEET then
+        state.attacksLeft = state.attacksLeft - 1
+        state.pendingTargetId = nil
+        resolveAttack(attacker, target)
+        return "done"
+    end
+    state.pendingTargetId = target.m_id
+    return "pending"
+end
+
+local function nearestOfSide(sprite, side)
+    local best, bestFeet = nil, nil
+    for _, entry in ipairs(state.order) do
+        local other = EEex_GameObject_Get(entry.id)
+        if other and EEex_GameObject_IsSprite(other) and not isDead(other)
+            and other.m_id ~= sprite.m_id and sideOf(other) == side then
+            local feet = feetBetween(sprite, other)
+            if not bestFeet or feet < bestFeet then best, bestFeet = other, feet end
+        end
+    end
+    return best, bestFeet
+end
+
+-- Our own enemy turn: walk to the nearest party member and attack once.
+local function startEnemyTurn(sprite)
+    local target = nearestOfSide(sprite, "party")
+    if not target then
+        state.endAt = Infinity_GetClockTicks() + 300
+        return
+    end
+    local result = wantAttack(sprite, target)
+    if result == "pending" then
+        pcall(EEex_Action_QueueResponseStringOnAIBase,
+            string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), sprite)
+    else
+        state.endAt = Infinity_GetClockTicks() + 1300 -- let the swing play out
+    end
+end
+
+-- Called every frame for the acting creature while own combat is on.
+local function combatTick(sprite)
+    local clock = Infinity_GetClockTicks()
+    if state.idleAt and clock >= state.idleAt then
+        local swinger = EEex_GameObject_Get(state.idleId)
+        if swinger and EEex_GameObject_IsSprite(swinger) and not isDead(swinger) then standIdle(swinger) end
+        state.idleAt = nil
+    end
+    if state.pendingTargetId then
+        local target = EEex_GameObject_Get(state.pendingTargetId)
+        if not target or not EEex_GameObject_IsSprite(target) or isDead(target) then
+            state.pendingTargetId = nil
+        elseif feetBetween(sprite, target) <= MELEE_REACH_FEET then
+            cancelCurrentAction(sprite, false)
+            wantAttack(sprite, target)
+            if sideOf(sprite) == "hostile" then state.endAt = clock + 1300 end
+        elseif state.outOfMovement then
+            note(string.format("%s cannot reach %s this turn (%.0f ft away).",
+                nameOf(sprite), nameOf(target), feetBetween(sprite, target)))
+            state.pendingTargetId = nil
+            if sideOf(sprite) == "hostile" then state.endAt = clock + 500 end
+        end
+    end
+end
+
 local function beginTurn(sprite, previous)
     if state.mode == "timestop" then
         if previous then removeOurEffects(previous) end
@@ -259,13 +444,21 @@ local function beginTurn(sprite, previous)
     state.outOfMovement = false
     state.enemyDeadline = nil
     state.lastBusy = 0 -- a party turn starts paused, waiting for an order
+    state.attacksLeft = 1
+    state.pendingTargetId = nil
+    state.endAt = nil
 
     local side, ea = sideOf(sprite)
     if side == "hostile" then
         state.enemyDeadline = Infinity_GetClockTicks() + BG5E.turn.enemySeconds * 1000
-        local ok, err = pcall(EEex_Action_QueueResponseStringOnAIBase,
-            "AttackOneRound(NearestEnemyOf(Myself))", sprite)
-        if not ok then say("Could not order the enemy to attack: " .. tostring(err)) end
+        if BG5E.turn.ownCombat and state.mode == "hold" then
+            local ok, err = pcall(startEnemyTurn, sprite)
+            if not ok then say("Enemy turn failed: " .. tostring(err)) end
+        else
+            local ok, err = pcall(EEex_Action_QueueResponseStringOnAIBase,
+                "AttackOneRound(NearestEnemyOf(Myself))", sprite)
+            if not ok then say("Could not order the enemy to attack: " .. tostring(err)) end
+        end
         say(string.format("Turn: %s (hostile, EA %d). Ends in %d s, or press Space.",
             nameOf(sprite), ea, BG5E.turn.enemySeconds))
     else
@@ -495,7 +688,12 @@ function BG5E_Turn_Tick()
             if okSeq and seq == 10 then standIdle(sprite) end
         end
 
-        if state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
+        if BG5E.turn.ownCombat and state.mode == "hold" then combatTick(sprite) end
+
+        if state.endAt and Infinity_GetClockTicks() >= state.endAt then
+            state.endAt = nil
+            advance()
+        elseif state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
             advance()
         end
     end)
@@ -531,6 +729,22 @@ if EEex_Action_AddSpriteStartedActionListener then
         if id == 0 then return end
         local acting = state.order[state.index]
         if acting and sprite.m_id == acting.id then
+            if BG5E.turn.ownCombat and state.mode == "hold" and ATTACK_ACTIONS[id] then
+                -- Our own resolution replaces the engine's attack.
+                local target = EEex_GameObject_Get(action.m_acteeID.m_Instance)
+                if target and EEex_GameObject_IsSprite(target) and not isDead(target) then
+                    local result = wantAttack(sprite, target)
+                    if result == "pending" and not state.outOfMovement then
+                        action.m_actionID = 22 -- MoveToObject: walk up to the target
+                    else
+                        action.m_actionID = 0
+                    end
+                else
+                    note(nameOf(sprite) .. ": attack order without a living target; ignored.")
+                    action.m_actionID = 0
+                end
+                return
+            end
             if state.outOfMovement and MOVE_ACTIONS[id] then action.m_actionID = 0 end
             return
         end
@@ -548,9 +762,12 @@ if EEex_Sprite_AddBlockWeaponHitListener then
     EEex_Sprite_AddBlockWeaponHitListener(function(context)
         if state.active then state.hits = (state.hits or 0) + 1 end
         if state.active and BG5E.turn.logHits then
-            say(string.format("weapon hit: %s -> %s",
+            say(string.format("engine weapon hit%s: %s -> %s",
+                (BG5E.turn.ownCombat and state.mode == "hold") and " BLOCKED" or "",
                 nameOf(context.attackingSprite), nameOf(context.targetSprite)))
         end
+        -- With our own combat on, the engine's hits never land.
+        if state.active and BG5E.turn.ownCombat and state.mode == "hold" then return true end
     end)
 end
 

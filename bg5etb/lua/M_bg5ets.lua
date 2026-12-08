@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.18).
+-- Turn-Based 5e: automated self-test (v0.0.19).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -304,7 +304,7 @@ local SCRIPT = {
         local ids = {}
         for id in pairs(ctx.attackIds) do table.insert(ids, tostring(id)) end
         table.sort(ids)
-        out(string.format("TEST attack for 8 s: action ids {%s}; walked %d px toward target; weapon hits logged %d; total enemy HP %d -> %d; out of movement: %s",
+        out(string.format("TEST attack for 8 s: action ids {%s}; walked %d px toward target; engine hits (blocked when own combat is on) %d; total enemy HP %d -> %d; out of movement: %s",
             table.concat(ids, ","), math.abs(me.m_pos.x - ctx.ax) + math.abs(me.m_pos.y - ctx.ay),
             (state.hits or 0) - ctx.hits0, ctx.hostile0, hostileHp(), tostring(state.outOfMovement)))
         -- 5. Walk west until the movement budget is spent.
@@ -397,6 +397,12 @@ end
 -- Driven every frame from the turn tick.
 function BG5E_SelfTest_Tick()
     if not steps then return end
+    -- Copy the combat messages into the test log.
+    local log = T and T._log
+    if log and #log > 0 then
+        for _, text in ipairs(log) do out("COMBAT: " .. text) end
+        T._log = {}
+    end
     if Infinity_GetClockTicks() < wakeAt then return end
     local ok, delay, again = pcall(steps[stepIndex])
     if not ok then
