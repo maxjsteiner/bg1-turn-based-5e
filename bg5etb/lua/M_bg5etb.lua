@@ -1,12 +1,12 @@
 -- Turn-Based 5e for Baldur's Gate: Enhanced Edition
--- Phase 0 skeleton. UNTESTED against a real install.
+-- Core namespace and load check.
 --
 -- Loaded automatically by the game because the file name starts with "M_".
 -- To check that it loaded, open the in-game debug console and run:
 --     BG5E.hello()
 
 BG5E = BG5E or {}
-BG5E.version = "0.0.1"
+BG5E.version = "0.0.2"
 
 -- True when EEex has loaded before this file. EEex's own bootstrap file sorts
 -- earlier in the override folder, so it should already be present here.

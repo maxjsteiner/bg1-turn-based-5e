@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.1~
+VERSION ~0.0.2~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -18,3 +18,4 @@ END
 
 // The Enhanced Edition loads every override/M_*.lua file at start-up.
 COPY ~bg5etb/lua/M_bg5etb.lua~ ~override~
+COPY ~bg5etb/lua/M_bg5etbt.lua~ ~override~
