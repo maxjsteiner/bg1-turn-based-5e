@@ -312,6 +312,13 @@ local MELEE_REACH_FEET = 5.5 -- 5 ft reach plus a little slack
 local SEQ_SHOOT = 8
 local SEQ_MELEE = 0 -- the generic attack sequence; works for monsters too
 
+local function pathText(sprite)
+    local ok, text = pcall(function()
+        return string.format("m_nPath %s, m_currPath %s", tostring(sprite.m_nPath), tostring(sprite.m_currPath))
+    end)
+    return ok and text or ("path fields unreadable: " .. tostring(text))
+end
+
 local function note(text)
     say(text)
     table.insert(BG5E.turn._log, text)
@@ -515,6 +522,7 @@ local function beginTurn(sprite, previous)
     state.lastX, state.lastY = sprite.m_pos.x, sprite.m_pos.y
     state.movedFeet = 0
     state.outOfMovement = false
+    state.stop, state.rootFallback = nil, nil
     state.enemyDeadline = nil
     state.lastBusy = 0 -- a party turn starts paused, waiting for an order
     state.attacksLeft = 1
@@ -759,11 +767,40 @@ function BG5E_Turn_Tick()
             state.outOfMovement = true
             state.lastPulse = 0
             clearAllActions(sprite)
-            -- Setting the action id to 0 does not stop a walk under way; the
-            -- script action ClearActions makes the engine drop the path.
-            pcall(EEex_Action_ExecuteResponseStringOnAIBaseInstantly, "ClearActions(Myself)", sprite)
-            pcall(standIdle, sprite)
             say(nameOf(sprite) .. " is out of movement.")
+            -- Setting the action id to 0 does not stop a walk under way.
+            -- Try ways of making the engine drop the path, one at a time.
+            state.stop = { stage = 1, at = Infinity_GetClockTicks() + 400, x = x, y = y }
+            local ok, err = pcall(function() sprite:virtual_ClearActions(false) end)
+            note(string.format("STOP try 1 virtual_ClearActions(false): %s; %s",
+                ok and "no error" or tostring(err), pathText(sprite)))
+            pcall(standIdle, sprite)
+        end
+        if state.stop and state.outOfMovement and Infinity_GetClockTicks() >= state.stop.at then
+            local stop = state.stop
+            local moved = math.abs(x - stop.x) + math.abs(y - stop.y)
+            if moved <= 4 then
+                note(string.format("STOP try %d worked: moved %d px in 0.4 s; sequence %s; %s",
+                    stop.stage, moved, tostring(sprite.m_nSequence), pathText(sprite)))
+                state.stop = nil
+            elseif stop.stage == 1 then
+                local ok, err = pcall(function() sprite.m_currPath = sprite.m_nPath end)
+                note(string.format("STOP try 1 failed (moved %d px). Try 2 m_currPath = m_nPath: %s; %s",
+                    moved, ok and "no error" or tostring(err), pathText(sprite)))
+                state.stop = { stage = 2, at = Infinity_GetClockTicks() + 400, x = x, y = y }
+            elseif stop.stage == 2 then
+                local ok, err = pcall(function()
+                    sprite.m_posDest.x, sprite.m_posDest.y = sprite.m_pos.x, sprite.m_pos.y
+                end)
+                note(string.format("STOP try 2 failed (moved %d px). Try 3 m_posDest = m_pos: %s; %s",
+                    moved, ok and "no error" or tostring(err), pathText(sprite)))
+                state.stop = { stage = 3, at = Infinity_GetClockTicks() + 400, x = x, y = y }
+            else
+                note(string.format("STOP try 3 failed (moved %d px). Falling back to the root.", moved))
+                state.rootFallback = true
+                state.lastPulse = 0
+                state.stop = nil
+            end
         end
         -- Renew the one-second roots: on everyone who is held, and on the
         -- acting creature once its movement is spent.
@@ -773,7 +810,7 @@ function BG5E_Turn_Tick()
             if state.outOfMovement then
                 -- No root on the acting creature: a rooted, unpaused creature
                 -- keeps the walking pose. Its move actions are cancelled instead.
-                if BG5E.turn.rootActor then applyRooted(sprite) end
+                if BG5E.turn.rootActor or state.rootFallback then applyRooted(sprite) end
                 standIdle(sprite)
             end
             if state.mode == "hold" then
