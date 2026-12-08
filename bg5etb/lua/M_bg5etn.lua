@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.22).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.23).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -40,7 +40,7 @@ BG5E = BG5E or {}
 BG5E.turn = BG5E.turn or {}
 
 BG5E.turn.speedFeet = 30
-BG5E.turn.enemySeconds = 6
+BG5E.turn.enemySeconds = 8
 BG5E.turn.logHits = true
 BG5E.turn.freezeMode = "hold"
 BG5E.turn.autoPause = false
@@ -78,6 +78,15 @@ local function shiftDurations(sprite, ticks)
         if effect.m_durationType == TIMED_ABSOLUTE and string.upper(effect.m_sourceRes:get()) ~= TAG then
             effect.m_duration = effect.m_duration + ticks
         end
+    end)
+end
+
+-- Empties the creature's whole action queue and ends what it is doing.
+-- (Ending only the current action lets the next queued order start at once.)
+local function clearAllActions(sprite)
+    pcall(EEex_Action_ExecuteResponseStringOnAIBaseInstantly, "ClearActions(Myself)", sprite)
+    pcall(function()
+        if sprite.m_curAction.m_actionID ~= 0 then sprite.m_curAction.m_actionID = 0 end
     end)
 end
 
@@ -237,6 +246,7 @@ local function holdOthers(actingId)
             state.lastPulse = 0 -- renew the roots on the next tick
             local other = EEex_GameObject_Get(entry.id)
             if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
+                if not entry.held then clearAllActions(other) end
                 entry.held = true
                 cancelCurrentAction(other, false)
                 standIdle(other)
@@ -260,7 +270,7 @@ BG5E.turn.ownCombat = true
 BG5E.turn._log = {}
 
 local ATTACK_ACTIONS = { [3] = true, [94] = true, [98] = true, [105] = true, [134] = true }
-local MELEE_REACH_FEET = 7 -- 5 ft reach plus some body size
+local MELEE_REACH_FEET = 5.5 -- 5 ft reach plus a little slack
 local SEQ_SHOOT = 8
 local SEQ_MELEE = 0 -- the generic attack sequence; works for monsters too
 
@@ -473,9 +483,10 @@ local function beginTurn(sprite, previous)
     state.attacksLeft = 1
     state.pendingTargetId = nil
     state.endAt = nil
+    state.enemyStartAt = nil
     state.saidSpent = false
-    -- Drop whatever the creature was doing before its turn began.
-    cancelCurrentAction(sprite, false)
+    -- Drop whatever the creature was doing or had queued before its turn began.
+    clearAllActions(sprite)
     pcall(function()
         if sprite.m_nSequence == 10 then standIdle(sprite) end
     end)
@@ -484,8 +495,9 @@ local function beginTurn(sprite, previous)
     if side == "hostile" then
         state.enemyDeadline = Infinity_GetClockTicks() + BG5E.turn.enemySeconds * 1000
         if BG5E.turn.ownCombat and state.mode == "hold" then
-            local ok, err = pcall(startEnemyTurn, sprite)
-            if not ok then say("Enemy turn failed: " .. tostring(err)) end
+            -- Start a moment later, so the last pause pulse has worn off and
+            -- the creature can animate.
+            state.enemyStartAt = Infinity_GetClockTicks() + 1100
         else
             local ok, err = pcall(EEex_Action_QueueResponseStringOnAIBase,
                 "AttackOneRound(NearestEnemyOf(Myself))", sprite)
@@ -707,6 +719,7 @@ function BG5E_Turn_Tick()
         if state.movedFeet >= BG5E.turn.speedFeet and not state.outOfMovement then
             state.outOfMovement = true
             state.lastPulse = 0
+            clearAllActions(sprite)
             say(nameOf(sprite) .. " is out of movement.")
         end
         -- Renew the one-second roots: on everyone who is held, and on the
@@ -743,6 +756,11 @@ function BG5E_Turn_Tick()
             end
         end
 
+        if state.enemyStartAt and Infinity_GetClockTicks() >= state.enemyStartAt then
+            state.enemyStartAt = nil
+            local okEnemy, errEnemy = pcall(startEnemyTurn, sprite)
+            if not okEnemy then say("Enemy turn failed: " .. tostring(errEnemy)) end
+        end
         if BG5E.turn.ownCombat and state.mode == "hold" then combatTick(sprite) end
 
         if state.endAt and Infinity_GetClockTicks() >= state.endAt then
@@ -847,6 +865,7 @@ end
 -- Internals shared with the self-test (M_bg5ets.lua).
 BG5E.turn._state = state
 BG5E.turn._cancel = cancelCurrentAction
+BG5E.turn._clear = clearAllActions
 BG5E.turn._sideOf = sideOf
 BG5E.turn._nameOf = nameOf
 BG5E.turn._spriteAt = spriteAt

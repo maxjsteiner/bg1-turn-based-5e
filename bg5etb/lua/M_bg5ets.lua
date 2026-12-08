@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.22).
+-- Turn-Based 5e: automated self-test (v0.0.23).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -309,7 +309,7 @@ local SCRIPT = {
             table.concat(ids, ","), math.abs(me.m_pos.x - ctx.ax) + math.abs(me.m_pos.y - ctx.ay),
             (state.hits or 0) - ctx.hits0, ctx.hostile0, hostileHp(), tostring(state.outOfMovement)))
         -- 5. Walk west until the movement budget is spent.
-        T._cancel(me, false)
+        T._clear(me)
         return 300
     end,
     function()
@@ -544,13 +544,13 @@ function BG5E_Auto_Tick()
         if not auto.lastOrder or now() - auto.lastOrder > 3000 then
             auto.lastOrder = now()
             for _, member in ipairs(party) do
-                BG5E.turn._cancel(member, false)
+                BG5E.turn._clear(member)
                 pcall(EEex_Action_QueueResponseStringOnAIBase,
                     string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), member)
             end
         end
         if d < 400 or waited > 60000 then
-            for _, member in ipairs(party) do BG5E.turn._cancel(member, false) end
+            for _, member in ipairs(party) do BG5E.turn._clear(member) end
             out(string.format("AUTO arrived: target now at %d px after %.1f s", d, waited / 1000))
             auto.leader = leader
             setStage("test")
