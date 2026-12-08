@@ -759,12 +759,10 @@ function BG5E_Turn_Tick()
             state.outOfMovement = true
             state.lastPulse = 0
             clearAllActions(sprite)
-            -- One short pause pulse makes the engine drop the walk path, so
-            -- the standing pose can take (as it does for held creatures).
-            if state.mode == "hold" then
-                pcall(applyPaused, sprite)
-                pcall(standIdle, sprite)
-            end
+            -- Setting the action id to 0 does not stop a walk under way; the
+            -- script action ClearActions makes the engine drop the path.
+            pcall(EEex_Action_ExecuteResponseStringOnAIBaseInstantly, "ClearActions(Myself)", sprite)
+            pcall(standIdle, sprite)
             say(nameOf(sprite) .. " is out of movement.")
         end
         -- Renew the one-second roots: on everyone who is held, and on the
