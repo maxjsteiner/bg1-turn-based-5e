@@ -228,6 +228,7 @@ local function applyPaused(sprite)
     })
 end
 
+BG5E.turn.rootActor = false -- root the acting creature when its movement is spent
 local SEQ_READY = 7 -- standing idle
 
 -- Puts the creature's animation back to standing. The direct engine call
@@ -772,8 +773,10 @@ function BG5E_Turn_Tick()
         if clock - (state.lastPulse or 0) > 600 then
             state.lastPulse = clock
             if state.outOfMovement then
-                applyRooted(sprite)
-                standIdle(sprite) -- renewed with the root, so the pose sticks
+                -- No root on the acting creature: a rooted, unpaused creature
+                -- keeps the walking pose. Its move actions are cancelled instead.
+                if BG5E.turn.rootActor then applyRooted(sprite) end
+                standIdle(sprite)
             end
             if state.mode == "hold" then
                 for _, entry in ipairs(state.order) do
