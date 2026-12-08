@@ -12,7 +12,7 @@
 
 param(
     [string]$GameDir = "E:\SteamLibrary\steamapps\common\Baldur's Gate Enhanced Edition",
-    [string]$SettingsFile = "$([Environment]::GetFolderPath('MyDocuments'))\Baldur's Gate - Enhanced Edition\Baldur.lua",
+    [string]$SettingsFile = "E:\Users\Administrator\Documents\Baldur's Gate - Enhanced Edition\Baldur.lua",
     [int]$TimeoutSeconds = 480
 )
 
@@ -29,6 +29,30 @@ function Get-Game {
 
 if (Get-Game) { Write-Output 'RESULT: the game is already running; close it first.'; exit 2 }
 
+# Start-up movies are switched off for the run with a Baldur.lua setting and
+# switched back on afterwards. Baldur.lua is shared with other installs, so the
+# line must not be left behind. If the key was already there, it is left alone.
+$latin  = [System.Text.Encoding]::GetEncoding(28591)
+$key    = "SetPrivateProfileString('Program Options','Disable Movies',"
+$anchor = "SetPrivateProfileString('Program Options','Debug Mode','1')"
+$addedMovieKey = $false
+if (Test-Path $SettingsFile) {
+    $text = $latin.GetString([System.IO.File]::ReadAllBytes($SettingsFile))
+    if (-not $text.Contains($key) -and $text.Contains($anchor)) {
+        Copy-Item $SettingsFile "$SettingsFile.bg5etb-bak" -Force
+        [System.IO.File]::WriteAllBytes($SettingsFile,
+            $latin.GetBytes($text.Replace($anchor, $anchor + "`n" + $key + "'1')")))
+        $addedMovieKey = $true
+    }
+}
+
+function Remove-MovieKey {
+    if (-not $addedMovieKey) { return }
+    $text = $latin.GetString([System.IO.File]::ReadAllBytes($SettingsFile))
+    $kept = $text -split "\r?\n" | Where-Object { -not $_.StartsWith($key) }
+    [System.IO.File]::WriteAllBytes($SettingsFile, $latin.GetBytes(($kept -join "`n")))
+}
+
 if (Test-Path $logFile) { Remove-Item $logFile }
 Copy-Item $flagSource $flagTarget -Force
 try {
@@ -40,9 +64,16 @@ try {
 }
 finally {
     Remove-Item $flagTarget -ErrorAction SilentlyContinue
+    # The game rewrites Baldur.lua when it exits, so this only sticks once it has exited.
+    if (-not (Get-Game)) { Remove-MovieKey }
 }
 
-if ($stillRunning) { Write-Output "RESULT: timed out after $TimeoutSeconds s; the game is still open." }
+if ($stillRunning) {
+    Write-Output "RESULT: timed out after $TimeoutSeconds s; the game is still open."
+    if ($addedMovieKey) {
+        Write-Output "WARNING: 'Disable Movies' is still set in Baldur.lua. After the game is closed, remove that line (it also affects other installs)."
+    }
+}
 else { Write-Output 'RESULT: the game exited.' }
 
 if (Test-Path $logFile) {

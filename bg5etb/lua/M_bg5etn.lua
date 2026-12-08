@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.20).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.21).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -262,7 +262,7 @@ BG5E.turn._log = {}
 local ATTACK_ACTIONS = { [3] = true, [94] = true, [98] = true, [105] = true, [134] = true }
 local MELEE_REACH_FEET = 7 -- 5 ft reach plus some body size
 local SEQ_SHOOT = 8
-local SEQ_SLASH = 11
+local SEQ_MELEE = 0 -- the generic attack sequence; works for monsters too
 
 local function note(text)
     say(text)
@@ -330,7 +330,7 @@ local function resolveAttack(attacker, target)
     local attackBonus = math.max(proficiency + abilityMod, fromThac0)
     local armorClass = 20 - statOf(target, 2, 10)
 
-    playSequence(attacker, weapon.ranged and SEQ_SHOOT or SEQ_SLASH)
+    playSequence(attacker, weapon.ranged and SEQ_SHOOT or SEQ_MELEE)
     state.idleAt = Infinity_GetClockTicks() + 900
     state.idleId = attacker.m_id
     state.sampleAt = Infinity_GetClockTicks() + 250
@@ -689,7 +689,10 @@ function BG5E_Turn_Tick()
         local clock = Infinity_GetClockTicks()
         if clock - (state.lastPulse or 0) > 600 then
             state.lastPulse = clock
-            if state.outOfMovement then applyRooted(sprite) end
+            if state.outOfMovement then
+                applyRooted(sprite)
+                standIdle(sprite) -- renewed with the root, so the pose sticks
+            end
             if state.mode == "hold" then
                 for _, entry in ipairs(state.order) do
                     if entry.held then

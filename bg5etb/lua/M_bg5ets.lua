@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.20).
+-- Turn-Based 5e: automated self-test (v0.0.21).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
