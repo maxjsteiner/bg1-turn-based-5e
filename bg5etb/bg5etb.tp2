@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.3~
+VERSION ~0.0.4~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -20,3 +20,4 @@ END
 // File names are resource names: at most 8 characters before ".lua".
 COPY ~bg5etb/lua/M_bg5etb.lua~ ~override~
 COPY ~bg5etb/lua/M_bg5etx.lua~ ~override~
+COPY ~bg5etb/lua/M_bg5etn.lua~ ~override~
