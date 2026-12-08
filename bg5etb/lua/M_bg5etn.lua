@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.8).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.9).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -24,7 +24,11 @@
 --   BG5E.turn.freezeMode = "timestop"  the earlier method. Projectiles hang.
 -- Set it before BG5E.turn.start().
 --
--- The mode also ends any pause, because pausing has no purpose here.
+-- In hold mode the pause is managed for you (BG5E.turn.autoPause, default
+-- true): the game is paused while the acting party member has no orders, and
+-- runs only while an order is being carried out. That way potion and spell
+-- durations do not tick while you think. Set BG5E.turn.autoPause = false to
+-- switch that off; then the game never pauses in this mode.
 --
 -- Still experimental: every weapon hit is logged so we can see whether the
 -- engine rolls to hit normally while others are frozen.
@@ -36,6 +40,8 @@ BG5E.turn.speedFeet = 30
 BG5E.turn.enemySeconds = 6
 BG5E.turn.logHits = true
 BG5E.turn.freezeMode = "hold"
+BG5E.turn.autoPause = true
+BG5E.turn.lingerMs = 1000 -- keep running this long after an order finishes
 
 local TAG = "BG5ETRN"
 local TURN_SECONDS = 600 -- long enough that a turn never times out by itself
@@ -194,6 +200,7 @@ local function beginTurn(sprite, previous)
     state.movedFeet = 0
     state.outOfMovement = false
     state.enemyDeadline = nil
+    state.lastBusy = 0 -- a party turn starts paused, waiting for an order
 
     local side, ea = sideOf(sprite)
     if side == "hostile" then
@@ -329,15 +336,27 @@ function BG5E_Turn_Tick()
     state.tickSeen = true
     if not state.active then return false end
     local ok, err = pcall(function()
-        -- Pausing has no purpose in this mode, so undo any pause right away.
-        if worldScreen == e:GetActiveEngine() and worldScreen:CheckIfPaused() then
-            EEex_GameState_TogglePause(false)
-        end
-
         local sprite = spriteAt(state.index)
         if not sprite then
             advance() -- the acting creature died or left
             return
+        end
+
+        -- Pause management. Time runs only while the acting creature has
+        -- something to do (plus a short linger so arrows can land).
+        if worldScreen == e:GetActiveEngine() then
+            local wantPaused = false
+            if state.mode == "hold" and BG5E.turn.autoPause and sideOf(sprite) == "party" then
+                local now = Infinity_GetClockTicks()
+                local busy = sprite.m_curAction.m_actionID ~= 0
+                    or sprite.m_queuedActions.m_nCount > 0
+                if busy then state.lastBusy = now end
+                wantPaused = (now - state.lastBusy) > BG5E.turn.lingerMs
+            end
+            local paused = worldScreen:CheckIfPaused() and true or false
+            if paused ~= wantPaused then
+                EEex_GameState_TogglePause(false)
+            end
         end
 
         local x, y = sprite.m_pos.x, sprite.m_pos.y
