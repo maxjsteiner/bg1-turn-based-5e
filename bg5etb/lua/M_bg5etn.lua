@@ -24,11 +24,14 @@
 --   BG5E.turn.freezeMode = "timestop"  the earlier method. Projectiles hang.
 -- Set it before BG5E.turn.start().
 --
--- In hold mode the pause is managed for you (BG5E.turn.autoPause, default
--- true): the game is paused while the acting party member has no orders, and
--- runs only while an order is being carried out. That way potion and spell
--- durations do not tick while you think. Set BG5E.turn.autoPause = false to
--- switch that off; then the game never pauses in this mode.
+-- Durations count in rounds (BG5E.turn.roundDurations, default true): while
+-- the mode is on, the timers of spell and potion effects on everyone in the
+-- fight stand still, and each creature's effects lose one round (6 seconds)
+-- when that creature's own turn ends. BG5E.turn.effects() lists the timed
+-- effects on the selected character with the rounds they have left.
+--
+-- The mode ends any pause. Optional: BG5E.turn.autoPause = true pauses the
+-- game while the acting party member has no orders.
 --
 -- Still experimental: every weapon hit is logged so we can see whether the
 -- engine rolls to hit normally while others are frozen.
@@ -40,7 +43,8 @@ BG5E.turn.speedFeet = 30
 BG5E.turn.enemySeconds = 6
 BG5E.turn.logHits = true
 BG5E.turn.freezeMode = "hold"
-BG5E.turn.autoPause = true
+BG5E.turn.autoPause = false
+BG5E.turn.roundDurations = true
 BG5E.turn.lingerMs = 1000 -- keep running this long after an order finishes
 
 local TAG = "BG5ETRN"
@@ -58,6 +62,23 @@ local state = {
 -- Actions that walk somewhere: MoveToObject, MoveToPoint, MoveToPointNoRecticle,
 -- MoveToPointNoInterrupt, MoveToObjectNoInterrupt.
 local MOVE_ACTIONS = { [22] = true, [23] = true, [90] = true, [207] = true, [208] = true }
+
+local TICKS_PER_ROUND = 90 -- the engine runs 15 ticks a second; a round is 6 s
+local TIMED_ABSOLUTE = 0x1000 -- applied effect that expires at a set game time
+
+local function gameTime()
+    return EngineGlobals.g_pBaldurChitin.m_pObjectGame.m_worldTime.m_gameTime
+end
+
+-- Moves the expiry time of every timed effect on the creature by `ticks`.
+-- Our own helper effects are left alone.
+local function shiftDurations(sprite, ticks)
+    EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
+        if effect.m_durationType == TIMED_ABSOLUTE and effect.m_sourceRes:get() ~= TAG then
+            effect.m_duration = effect.m_duration + ticks
+        end
+    end)
+end
 
 -- Turns whatever the creature is doing into NoAction, which finishes at once.
 local function cancelCurrentAction(sprite, onlyMoves)
@@ -219,6 +240,11 @@ end
 -- Moves to the next living, non-neutral creature and gives it the Time Stop.
 local function advance()
     local previous = spriteAt(state.index)
+    if previous and BG5E.turn.roundDurations then
+        -- End of this creature's turn: its effects lose one round.
+        local ok, err = pcall(shiftDurations, previous, -TICKS_PER_ROUND)
+        if not ok then say("duration tick failed: " .. tostring(err)) end
+    end
     for _ = 1, #state.order do
         state.index = state.index + 1
         if state.index > #state.order then
@@ -273,6 +299,7 @@ function BG5E.turn.start()
         state.mode = (BG5E.turn.freezeMode == "timestop") and "timestop" or "hold"
         state.ids = {}
         for _, entry in ipairs(order) do state.ids[entry.id] = true end
+        state.lastGameTime = gameTime()
         state.active = true
         state.order = order
         state.index = 0
@@ -309,6 +336,22 @@ function BG5E.turn.status()
     end)
 end
 
+function BG5E.turn.effects()
+    guarded("turn.effects", function()
+        local sprite = EEex_Sprite_GetSelected()
+        if not sprite then say("Select exactly one character first.") return end
+        local now, count = gameTime(), 0
+        EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
+            if effect.m_durationType == TIMED_ABSOLUTE and effect.m_sourceRes:get() ~= TAG then
+                count = count + 1
+                say(string.format("  effect %d from %s: %.1f rounds left", effect.m_effectId,
+                    effect.m_sourceRes:get(), (effect.m_duration - now) / TICKS_PER_ROUND))
+            end
+        end)
+        say(string.format("%s has %d timed effects.", nameOf(sprite), count))
+    end)
+end
+
 function BG5E.turn.stop()
     guarded("turn.stop", function()
         local current = spriteAt(state.index)
@@ -340,6 +383,22 @@ function BG5E_Turn_Tick()
         if not sprite then
             advance() -- the acting creature died or left
             return
+        end
+
+        -- Round durations: hand back whatever game time passed since the last
+        -- frame, so effect timers stand still between turn ends.
+        if BG5E.turn.roundDurations then
+            local now = gameTime()
+            local delta = now - (state.lastGameTime or now)
+            state.lastGameTime = now
+            if delta > 0 and delta < 1000 then
+                for _, entry in ipairs(state.order) do
+                    local other = EEex_GameObject_Get(entry.id)
+                    if other and EEex_GameObject_IsSprite(other) then
+                        shiftDurations(other, delta)
+                    end
+                end
+            end
         end
 
         -- Pause management. Time runs only while the acting creature has
