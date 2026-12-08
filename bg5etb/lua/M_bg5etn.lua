@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.6).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.7).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -86,6 +86,22 @@ local function applyTimeStop(sprite, seconds)
         ["targetType"]   = 1,
         ["durationType"] = 0,
         ["duration"]     = seconds,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+        ["m_sourceRes"]  = TAG,
+    })
+end
+
+-- Pins the creature in place by setting its movement rate to zero. Removed
+-- with the rest of our effects when its turn ends.
+local function applyRooted(sprite)
+    EEex_GameObject_ApplyEffect(sprite, {
+        ["effectID"]     = 126,      -- movement rate modifier
+        ["effectAmount"] = 0,
+        ["dwFlags"]      = 1,        -- set to the given value
+        ["targetType"]   = 1,
+        ["durationType"] = 0,
+        ["duration"]     = TURN_SECONDS,
         ["sourceID"]     = sprite.m_id,
         ["sourceTarget"] = sprite.m_id,
         ["m_sourceRes"]  = TAG,
@@ -191,6 +207,13 @@ function BG5E.turn.start()
 
         table.sort(order, function(a, b) return a.roll > b.roll end)
 
+        if not state.tickSeen then
+            -- The tick menu was not running yet; load and show it now.
+            pcall(EEex_Menu_LoadFile, "BG5ETICK")
+            pcall(Infinity_PushMenu, "BG5E_Tick_Menu")
+            say("Tick was not running; started it now.")
+        end
+
         state.active = true
         state.order = order
         state.index = 0
@@ -245,6 +268,7 @@ end
 -- Runs every frame from BG5ETICK.menu. Tracks how far the acting creature has
 -- walked, stops it when its movement is spent, and ends enemy turns on time.
 function BG5E_Turn_Tick()
+    state.tickSeen = true
     if not state.active then return false end
     local ok, err = pcall(function()
         local sprite = spriteAt(state.index)
@@ -259,12 +283,10 @@ function BG5E_Turn_Tick()
         state.lastX, state.lastY = x, y
         state.movedFeet = state.movedFeet + math.sqrt(dx * dx + dy * dy)
 
-        if state.movedFeet >= BG5E.turn.speedFeet and (dx ~= 0 or dy ~= 0) then
-            EEex_Action_ExecuteResponseStringOnAIBaseInstantly("ClearActions(Myself)", sprite)
-            if not state.outOfMovement then
-                state.outOfMovement = true
-                say(nameOf(sprite) .. " is out of movement.")
-            end
+        if state.movedFeet >= BG5E.turn.speedFeet and not state.outOfMovement then
+            state.outOfMovement = true
+            applyRooted(sprite)
+            say(nameOf(sprite) .. " is out of movement.")
         end
 
         if state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
