@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.12).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.13).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -262,9 +262,9 @@ local function advance()
     BG5E.turn.stop()
 end
 
-function BG5E.turn.start()
+function BG5E.turn.start(anchorSprite)
     guarded("turn.start", function()
-        local anchor = EEex_Sprite_GetSelected()
+        local anchor = anchorSprite or EEex_Sprite_GetSelected()
         if not anchor then
             say("Select exactly one character first.")
             return
@@ -377,6 +377,7 @@ end
 -- walked, stops it when its movement is spent, and ends enemy turns on time.
 function BG5E_Turn_Tick()
     state.tickSeen = true
+    if BG5E_Auto_Tick then pcall(BG5E_Auto_Tick) end
     if BG5E_SelfTest_Tick then pcall(BG5E_SelfTest_Tick) end
     if not state.active then return false end
     local ok, err = pcall(function()

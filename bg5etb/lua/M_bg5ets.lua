@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.12).
+-- Turn-Based 5e: automated self-test (v0.0.13).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -150,7 +150,7 @@ local SCRIPT = {
     function()
         out("Self-test, mod version " .. tostring(BG5E.version) .. ", freeze mode " .. tostring(T.freezeMode))
         T.logHits = true
-        T.start()
+        T.start(ctx.anchor)
         return 500
     end,
     function()
@@ -316,7 +316,7 @@ local SCRIPT = {
     end,
 }
 
-function BG5E.selftest()
+function BG5E.selftest(anchorSprite, keepLog)
     T = BG5E.turn
     if steps then
         Infinity_DisplayString("[BG5e test] already running")
@@ -326,7 +326,8 @@ function BG5E.selftest()
         Infinity_DisplayString("[BG5e test] turn module not loaded")
         return
     end
-    lines, savedCount, warned, ctx = {}, 0, false, {}
+    if not keepLog then lines, savedCount = {}, 0 end
+    warned, ctx = false, { anchor = anchorSprite }
     steps, stepIndex, wakeAt = SCRIPT, 1, 0
     if not T._state.tickSeen then
         pcall(EEex_Menu_LoadFile, "BG5ETICK")
@@ -356,4 +357,131 @@ function BG5E_SelfTest_Tick()
     if stepIndex > #steps then steps = nil end
     wakeAt = Infinity_GetClockTicks() + (tonumber(delay) or 0)
     if delay ~= 100 then save() end -- keep the log current, but not on every poll
+end
+
+-- ---------------------------------------------------------------------------
+-- Autopilot for unattended test runs.
+--
+-- Active only when the global BG5E_AUTORUN is true. The launch script sets it
+-- by placing a one-line file M_bg5eau.lua in override for the duration of the
+-- run. The autopilot then: presses Continue at the main menu, waits for the
+-- save to load, walks the party to the nearest hostile creature, runs the
+-- self-test and quits the game. Progress goes to the same log.
+-- ---------------------------------------------------------------------------
+
+local auto = { stage = "menu", since = nil, started = nil }
+
+local function now() return Infinity_GetClockTicks() end
+
+local function setStage(name)
+    auto.stage, auto.since = name, now()
+    out("AUTO stage: " .. name)
+    pcall(Infinity_SetINIValue, "BG5E Test", "stage", name)
+    save()
+end
+
+local function quitGame(reason)
+    out("AUTO quitting: " .. tostring(reason))
+    pcall(Infinity_SetINIValue, "BG5E Test", "done", 1)
+    save()
+    auto.stage = "quit"
+    auto.since = now()
+end
+
+local function partyMembers()
+    local list = {}
+    for i = 0, 5 do
+        local ok, sprite = pcall(EEex_Sprite_GetInPortrait, i)
+        if ok and sprite then table.insert(list, sprite) end
+    end
+    return list
+end
+
+local function distance(a, b)
+    local dx, dy = a.m_pos.x - b.m_pos.x, a.m_pos.y - b.m_pos.y
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function nearestHostile(leader)
+    local best, bestDistance = nil, nil
+    local ok, found = pcall(EEex_Sprite_GetAllOfTypeStringInRange, leader, "[ANYONE]", 4000, false, false)
+    if not ok or not found then return nil end
+    for _, other in ipairs(found) do
+        if EEex_GameObject_IsSprite(other) and BG5E.turn._sideOf(other) == "hostile"
+            and EEex_BAnd(other.m_baseStats.m_generalState, 0xFC0) == 0 then
+            local d = distance(leader, other)
+            if not bestDistance or d < bestDistance then best, bestDistance = other, d end
+        end
+    end
+    return best, bestDistance
+end
+
+function BG5E_Auto_Tick()
+    if not BG5E_AUTORUN or auto.stage == "off" then return end
+    auto.since = auto.since or now()
+    local stage, waited = auto.stage, now() - auto.since
+
+    if auto.started and stage ~= "quit" and now() - auto.started > 300000 then
+        quitGame("overall time limit of 5 minutes reached in stage " .. stage)
+        return
+    end
+
+    if stage == "menu" then
+        -- canContinue is set by the main menu when it opens.
+        if canContinue == nil then auto.since = now() return end
+        if waited < 2000 then return end
+        lines, savedCount = {}, 0
+        pcall(Infinity_SetINIValue, "BG5E Test", "done", 0)
+        out("AUTO run, mod version " .. tostring(BG5E.version))
+        auto.started = now()
+        if not canContinue then quitGame("the main menu has no game to continue") return end
+        setStage("loading")
+        startEngine:OnContinueGame()
+
+    elseif stage == "loading" then
+        local inWorld = worldScreen == e:GetActiveEngine() and #partyMembers() > 0
+        if not inWorld then
+            auto.since = now()
+            return
+        end
+        if waited < 4000 then return end -- loaded and stable for four seconds
+        setStage("approach")
+
+    elseif stage == "approach" then
+        local party = partyMembers()
+        local leader = party[1]
+        if not leader then quitGame("no party member found") return end
+        if worldScreen:CheckIfPaused() then EEex_GameState_TogglePause(false) end
+        local target, d = nearestHostile(leader)
+        if not target then
+            if waited > 5000 then quitGame("no hostile creature within reach of the party") end
+            return
+        end
+        if not auto.ordered then
+            auto.ordered = true
+            out(string.format("AUTO nearest hostile: %s at %d px; party of %d walking there",
+                BG5E.turn._nameOf(target), d, #party))
+            for _, member in ipairs(party) do
+                pcall(EEex_Action_QueueResponseStringOnAIBase,
+                    string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y), member)
+            end
+        end
+        if d < 380 or waited > 25000 then
+            for _, member in ipairs(party) do BG5E.turn._cancel(member, false) end
+            out(string.format("AUTO arrived: nearest hostile now at %d px after %.1f s", d, waited / 1000))
+            auto.leader = leader
+            setStage("test")
+            BG5E.selftest(leader, true)
+        end
+
+    elseif stage == "test" then
+        if steps then return end -- self-test still running
+        if waited < 1500 then return end
+        quitGame("run complete")
+
+    elseif stage == "quit" then
+        if waited < 1500 then return end
+        auto.stage = "off"
+        Infinity_ShutdownGame()
+    end
 end
