@@ -1,27 +1,43 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.6).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
--- creature can act at a time. Everything is manual for now:
+-- creature can act at a time.
 --
 --   BG5E.turn.start()   roll initiative for everyone nearby and begin round 1
---   BG5E.turn.next()    end the current turn (also bound to Space and End)
+--   BG5E.turn.next()    end the current turn (Space or End does the same)
 --   BG5E.turn.stop()    end turn-based mode and unfreeze everyone
 --   BG5E.turn.order()   print the initiative order again
+--   BG5E.turn.status()  print whose turn it is and movement left
 --
--- Open questions this file is meant to answer:
---   * Does a new Time Stop from another creature take over cleanly?
---   * Does stop() really unfreeze everyone straight away?
---   * Do enemies act sensibly on their own turn, with their stock scripts?
+-- Rules in this build:
+--   * A player's turn never ends on a timer. Space ends it.
+--   * Each turn has a movement budget (BG5E.turn.speedFeet, default 30).
+--   * Hostile creatures are told to attack the nearest enemy, and their turn
+--     ends by itself after BG5E.turn.enemySeconds. Space ends it early.
+--   * Neutral bystanders are skipped.
+--
+-- Still experimental: every weapon hit is logged so we can see whether the
+-- engine rolls to hit normally while others are frozen.
 
 BG5E = BG5E or {}
 BG5E.turn = BG5E.turn or {}
 
+BG5E.turn.speedFeet = 30
+BG5E.turn.enemySeconds = 6
+BG5E.turn.logHits = true
+
 local TAG = "BG5ETRN"
 local TURN_SECONDS = 600 -- long enough that a turn never times out by itself
 local RANGE = 448        -- roughly one screen
+local PX_PER_FOOT_X = 16 -- engine convention: 16 pixels across is one foot
+local PX_PER_FOOT_Y = 12 -- and 12 pixels up or down, because of the camera angle
 
-local state = { active = false, order = {}, index = 0, round = 0 }
+local state = {
+    active = false, order = {}, index = 0, round = 0,
+    lastX = nil, lastY = nil, movedFeet = 0, outOfMovement = false,
+    enemyDeadline = nil,
+}
 
 local function say(message)
     Infinity_DisplayString("[BG5e] " .. tostring(message))
@@ -48,8 +64,16 @@ local function isDead(sprite)
     return EEex_BAnd(sprite.m_baseStats.m_generalState, 0xFC0) ~= 0
 end
 
--- 5e ability modifier from the creature's current Dexterity. Falls back to 0
--- if the stat cannot be read, so initiative still works.
+-- Allegiance, from the engine's EA value: 2..30 is the party's side,
+-- 200..255 is hostile, anything between is a bystander.
+local function sideOf(sprite)
+    local ok, ea = pcall(function() return sprite.m_typeAI.m_EnemyAlly end)
+    if not ok or type(ea) ~= "number" then return "unknown", -1 end
+    if ea <= 30 then return "party", ea end
+    if ea >= 200 then return "hostile", ea end
+    return "neutral", ea
+end
+
 local function dexModifier(sprite)
     local ok, dex = pcall(EEex_Sprite_GetStat, sprite, 40)
     if not ok or type(dex) ~= "number" or dex <= 0 then return 0 end
@@ -93,11 +117,34 @@ local function printOrder()
     say(string.format("Round %d initiative:", state.round))
     for i, entry in ipairs(state.order) do
         local marker = (i == state.index) and " <- acting" or ""
-        say(string.format("  %2d  %s%s", entry.roll, entry.name, marker))
+        say(string.format("  %2d  %s (%s)%s", entry.roll, entry.name, entry.side, marker))
     end
 end
 
--- Moves to the next living creature and gives it the Time Stop.
+local function beginTurn(sprite, previous)
+    if previous then removeOurEffects(previous) end
+    applyTimeStop(sprite, TURN_SECONDS)
+
+    state.lastX, state.lastY = sprite.m_pos.x, sprite.m_pos.y
+    state.movedFeet = 0
+    state.outOfMovement = false
+    state.enemyDeadline = nil
+
+    local side, ea = sideOf(sprite)
+    if side == "hostile" then
+        state.enemyDeadline = Infinity_GetClockTicks() + BG5E.turn.enemySeconds * 1000
+        local ok, err = pcall(EEex_Action_QueueResponseStringOnAIBase,
+            "AttackOneRound(NearestEnemyOf(Myself))", sprite)
+        if not ok then say("Could not order the enemy to attack: " .. tostring(err)) end
+        say(string.format("Turn: %s (hostile, EA %d). Ends in %d s, or press Space.",
+            nameOf(sprite), ea, BG5E.turn.enemySeconds))
+    else
+        say(string.format("Turn: %s (%s, EA %d). %d ft of movement. Space ends the turn.",
+            nameOf(sprite), side, ea, BG5E.turn.speedFeet))
+    end
+end
+
+-- Moves to the next living, non-neutral creature and gives it the Time Stop.
 local function advance()
     local previous = spriteAt(state.index)
     for _ = 1, #state.order do
@@ -108,10 +155,8 @@ local function advance()
             say("--- Round " .. state.round .. " ---")
         end
         local sprite = spriteAt(state.index)
-        if sprite then
-            if previous then removeOurEffects(previous) end
-            applyTimeStop(sprite, TURN_SECONDS)
-            say("Turn: " .. nameOf(sprite) .. "  (Space to end the turn)")
+        if sprite and sideOf(sprite) ~= "neutral" then
+            beginTurn(sprite, previous)
             return
         end
     end
@@ -134,6 +179,7 @@ function BG5E.turn.start()
             table.insert(order, {
                 id   = sprite.m_id,
                 name = nameOf(sprite),
+                side = sideOf(sprite),
                 roll = math.random(1, 20) + dexModifier(sprite),
             })
         end
@@ -167,11 +213,17 @@ end
 
 function BG5E.turn.order()
     guarded("turn.order", function()
-        if not state.active then
-            say("Turn-based mode is off.")
-            return
-        end
+        if not state.active then say("Turn-based mode is off.") return end
         printOrder()
+    end)
+end
+
+function BG5E.turn.status()
+    guarded("turn.status", function()
+        if not state.active then say("Turn-based mode is off.") return end
+        local sprite = spriteAt(state.index)
+        say(string.format("Round %d, acting: %s, moved %.0f of %d ft.", state.round,
+            sprite and nameOf(sprite) or "nobody", state.movedFeet, BG5E.turn.speedFeet))
     end)
 end
 
@@ -179,6 +231,7 @@ function BG5E.turn.stop()
     guarded("turn.stop", function()
         local current = spriteAt(state.index)
         state.active = false
+        state.enemyDeadline = nil
         if current then
             removeOurEffects(current)
             -- A one-second Time Stop replaces the long one, in case removing the
@@ -189,25 +242,77 @@ function BG5E.turn.stop()
     end)
 end
 
--- Space ends the current turn while turn-based mode is on. A turn never ends on
--- a timer. Space is also the engine's pause key, so the pause it triggers is
--- toggled straight back; set BG5E.turn.cancelPause = false if that misbehaves.
--- The End key does the same without touching pause.
-BG5E.turn.cancelPause = true
+-- Runs every frame from BG5ETICK.menu. Tracks how far the acting creature has
+-- walked, stops it when its movement is spent, and ends enemy turns on time.
+function BG5E_Turn_Tick()
+    if not state.active then return false end
+    local ok, err = pcall(function()
+        local sprite = spriteAt(state.index)
+        if not sprite then
+            advance() -- the acting creature died or left
+            return
+        end
 
+        local x, y = sprite.m_pos.x, sprite.m_pos.y
+        local dx = (x - state.lastX) / PX_PER_FOOT_X
+        local dy = (y - state.lastY) / PX_PER_FOOT_Y
+        state.lastX, state.lastY = x, y
+        state.movedFeet = state.movedFeet + math.sqrt(dx * dx + dy * dy)
+
+        if state.movedFeet >= BG5E.turn.speedFeet and (dx ~= 0 or dy ~= 0) then
+            EEex_Action_ExecuteResponseStringOnAIBaseInstantly("ClearActions(Myself)", sprite)
+            if not state.outOfMovement then
+                state.outOfMovement = true
+                say(nameOf(sprite) .. " is out of movement.")
+            end
+        end
+
+        if state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
+            advance()
+        end
+    end)
+    if not ok then
+        state.active = false
+        say("tick FAILED, turn-based mode switched off: " .. tostring(err))
+    end
+    return false
+end
+
+-- Space or End ends the current turn while turn-based mode is on. Returning
+-- true consumes the key, so Space does not also pause the game.
 if EEex_Key_AddPressedListener then
     EEex_Key_AddPressedListener(function(key)
         if not state.active then return end
         if worldScreen ~= e:GetActiveEngine() then return end
+        if Infinity_TextEditHasFocus() ~= 0 then return end
         local okSpace, spaceKey = pcall(EEex_Key_GetFromName, "Space")
         local okEnd, endKey = pcall(EEex_Key_GetFromName, "End")
-        if okSpace and key == spaceKey then
-            if BG5E.turn.cancelPause then
-                pcall(EEex_GameState_TogglePause, false)
-            end
+        if (okSpace and key == spaceKey) or (okEnd and key == endKey) then
             BG5E.turn.next()
-        elseif okEnd and key == endKey then
-            BG5E.turn.next()
+            return true
         end
     end)
+end
+
+-- Log every weapon hit while turn-based mode is on. Returning nothing lets the
+-- hit through unchanged.
+if EEex_Sprite_AddBlockWeaponHitListener then
+    EEex_Sprite_AddBlockWeaponHitListener(function(context)
+        if state.active and BG5E.turn.logHits then
+            say(string.format("weapon hit: %s -> %s",
+                nameOf(context.attackingSprite), nameOf(context.targetSprite)))
+        end
+    end)
+end
+
+-- Load and show the invisible menu that drives BG5E_Turn_Tick.
+if EEex_Menu_AddMainFileLoadedListener then
+    EEex_Menu_AddMainFileLoadedListener(function()
+        EEex_Menu_LoadFile("BG5ETICK")
+    end)
+    local function pushTickMenu()
+        Infinity_PushMenu("BG5E_Tick_Menu")
+    end
+    EEex_GameState_AddInitializedListener(pushTickMenu)
+    EEex_Menu_AddAfterMainFileReloadedListener(pushTickMenu)
 end

@@ -1,0 +1,9 @@
+menu
+{
+	name "BG5E_Tick_Menu"
+	ignoreEsc
+	label
+	{
+		enabled "BG5E_Turn_Tick()"
+	}
+}
