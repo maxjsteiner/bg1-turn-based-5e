@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.21).
+-- Turn-Based 5e: automated self-test (v0.0.22).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -195,7 +195,7 @@ local SCRIPT = {
     function()
         local state = T._state
         if not state.active then out("ABORT: turn mode did not start.") return "abort" end
-        out("Tick running: " .. tostring(state.tickSeen))
+        out("Tick running: " .. tostring(state.tickSeen) .. "; party AI was on before: " .. tostring(state.partyAiWasOn))
         for _, entry in ipairs(state.order) do
             out(string.format("  order: %s (%s) roll %d", entry.name, entry.side, entry.roll))
         end

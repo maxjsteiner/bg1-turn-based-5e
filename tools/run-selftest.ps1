@@ -53,9 +53,9 @@ function Remove-MovieKey {
     [System.IO.File]::WriteAllBytes($SettingsFile, $latin.GetBytes(($kept -join "`n")))
 }
 
-if (Test-Path $logFile) { Remove-Item $logFile }
-Copy-Item $flagSource $flagTarget -Force
 try {
+    if (Test-Path $logFile) { Remove-Item $logFile }
+    Copy-Item $flagSource $flagTarget -Force
     Start-Process -FilePath (Join-Path $GameDir 'InfinityLoader.exe') -WorkingDirectory $GameDir
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     Start-Sleep -Seconds 15

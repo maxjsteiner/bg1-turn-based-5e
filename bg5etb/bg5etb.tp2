@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.21~
+VERSION ~0.0.22~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 

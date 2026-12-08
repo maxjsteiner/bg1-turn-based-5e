@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.21).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.22).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -376,7 +376,10 @@ end
 -- Returns "done", "pending" or "refused".
 local function wantAttack(attacker, target)
     if (state.attacksLeft or 0) <= 0 then
-        note(nameOf(attacker) .. " has already attacked this turn.")
+        if not state.saidSpent then
+            state.saidSpent = true
+            note(nameOf(attacker) .. " has already attacked this turn.")
+        end
         return "refused"
     end
     local weapon = weaponOf(attacker)
@@ -470,6 +473,12 @@ local function beginTurn(sprite, previous)
     state.attacksLeft = 1
     state.pendingTargetId = nil
     state.endAt = nil
+    state.saidSpent = false
+    -- Drop whatever the creature was doing before its turn began.
+    cancelCurrentAction(sprite, false)
+    pcall(function()
+        if sprite.m_nSequence == 10 then standIdle(sprite) end
+    end)
 
     local side, ea = sideOf(sprite)
     if side == "hostile" then
@@ -553,6 +562,15 @@ function BG5E.turn.start(anchorSprite)
         state.ids = {}
         for _, entry in ipairs(order) do state.ids[entry.id] = true end
         state.lastGameTime = gameTime()
+        -- Party AI off while turn mode is on, so characters only follow orders.
+        state.partyAiWasOn = nil
+        pcall(function()
+            state.partyAiWasOn = game:GetPartyAI() and true or false
+            if state.partyAiWasOn then
+                game:ToggleAI()
+                aiButtonToggle = 0
+            end
+        end)
         state.active = true
         state.order = order
         state.index = 0
@@ -622,6 +640,13 @@ function BG5E.turn.stop()
             -- effect alone does not end the engine's freeze.
             applyTimeStop(current, 1)
         end
+        pcall(function()
+            if state.partyAiWasOn and not game:GetPartyAI() then
+                game:ToggleAI()
+                aiButtonToggle = 1
+            end
+            state.partyAiWasOn = nil
+        end)
         say("Turn-based mode off.")
     end)
 end
@@ -759,6 +784,12 @@ if EEex_Action_AddSpriteStartedActionListener then
         if id == 0 then return end
         local acting = state.order[state.index]
         if acting and sprite.m_id == acting.id then
+            -- On an enemy's turn only the walk we ordered is allowed; its own
+            -- script must not act.
+            if BG5E.turn.ownCombat and state.mode == "hold" and sideOf(sprite) == "hostile" and id ~= 23 then
+                action.m_actionID = 0
+                return
+            end
             if BG5E.turn.ownCombat and state.mode == "hold" and ATTACK_ACTIONS[id] then
                 -- Our own resolution replaces the engine's attack.
                 local target = EEex_GameObject_Get(action.m_acteeID.m_Instance)
