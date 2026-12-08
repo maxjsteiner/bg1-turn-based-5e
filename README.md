@@ -2,7 +2,7 @@
 
 A mod that adds turn-based combat using the 2024 fifth edition rules (SRD 5.2.1).
 
-**Status: Phase 0 skeleton. Nothing here has been run against a real game install yet.**
+**Status: Phase 0 skeleton. The installer has been run on BG:EE v2.7.3.0 (Steam) with EEex v1.3.1. The in-game check has not been run yet.**
 
 ## Requirements
 
@@ -13,10 +13,11 @@ A mod that adds turn-based combat using the 2024 fifth edition rules (SRD 5.2.1)
 ## Install (development)
 
 1. Back up your game folder.
-2. Install EEex.
-3. Copy the `bg5etb` folder into the game folder.
-4. Copy WeiDU's `weidu.exe` into the game folder as `setup-bg5etb.exe` and run it.
-5. Start the game through EEex, load a save, open the debug console and run `BG5E.hello()`.
+2. On Steam or GOG, if Siege of Dragonspear is installed, merge it first with [DLC Merger](https://github.com/Argent77/A7-DlcMerger). This must happen before any other mod.
+3. Install EEex (the "EEex" component, not only "Quick Menu Core").
+4. Copy the `bg5etb` folder into the game folder.
+5. Copy `setup-EEex.exe` (a WeiDU binary) to `setup-bg5etb.exe` in the game folder and run it.
+6. Start the game with `InfinityLoader.exe`, not the Steam Play button or `Baldur.exe`. Load a save, open the debug console and run `BG5E.hello()`.
 
 ## Scope decisions
 

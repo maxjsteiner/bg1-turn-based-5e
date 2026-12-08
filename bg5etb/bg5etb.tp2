@@ -1,5 +1,5 @@
 // Turn-Based 5e for Baldur's Gate: Enhanced Edition
-// Phase 0 skeleton: installs one Lua file. UNTESTED against a real install.
+// Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
 VERSION ~0.0.1~
@@ -10,9 +10,9 @@ BEGIN @1 DESIGNATED 0
 LABEL ~bg5etb-core~
 REQUIRE_PREDICATE GAME_IS ~bgee~ @2
 
-// EEex is required at run time. For now this only warns, because the exact
-// way to detect EEex from WeiDU still has to be confirmed on a real install.
-ACTION_IF NOT (MOD_IS_INSTALLED ~EEex.tp2~ ~0~) BEGIN
+// EEex is required at run time. In EEex v1.3.1, component 0 is only the
+// Quick Menu Core; component 1 is EEex itself.
+ACTION_IF NOT (MOD_IS_INSTALLED ~EEex.tp2~ ~1~) BEGIN
   WARN @3
 END
 
