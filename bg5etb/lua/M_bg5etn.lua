@@ -228,6 +228,7 @@ local function applyPaused(sprite)
     })
 end
 
+BG5E.turn.stopLeadFeet = 3
 BG5E.turn.rootActor = false -- root the acting creature when its movement is spent
 local SEQ_READY = 7 -- standing idle
 
@@ -763,7 +764,8 @@ function BG5E_Turn_Tick()
         state.lastX, state.lastY = x, y
         state.movedFeet = state.movedFeet + math.sqrt(dx * dx + dy * dy)
 
-        if state.movedFeet >= BG5E.turn.speedFeet and not state.outOfMovement then
+        -- The stop order takes about 0.3 s to bite, so give it slightly early.
+        if state.movedFeet >= BG5E.turn.speedFeet - BG5E.turn.stopLeadFeet and not state.outOfMovement then
             state.outOfMovement = true
             state.lastPulse = 0
             clearAllActions(sprite)
