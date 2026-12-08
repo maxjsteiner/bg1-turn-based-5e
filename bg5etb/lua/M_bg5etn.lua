@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.14).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.15).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -74,7 +74,7 @@ end
 -- Our own helper effects are left alone.
 local function shiftDurations(sprite, ticks)
     EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
-        if effect.m_durationType == TIMED_ABSOLUTE and effect.m_sourceRes:get() ~= TAG then
+        if effect.m_durationType == TIMED_ABSOLUTE and string.upper(effect.m_sourceRes:get()) ~= TAG then
             effect.m_duration = effect.m_duration + ticks
         end
     end)
@@ -144,8 +144,10 @@ local function applyTimeStop(sprite, seconds)
     })
 end
 
--- Pins the creature in place by setting its movement rate to zero. Removed
--- with the rest of our effects when its turn ends.
+-- Pins the creature in place by setting its movement rate to zero for one
+-- second. The tick renews it while the creature is held, so it wears off by
+-- itself within a second once the creature is free to act (removing a long
+-- effect proved unreliable: freed enemies stayed rooted).
 local function applyRooted(sprite)
     EEex_GameObject_ApplyEffect(sprite, {
         ["effectID"]     = 126,      -- movement rate modifier
@@ -153,7 +155,7 @@ local function applyRooted(sprite)
         ["dwFlags"]      = 1,        -- set to the given value
         ["targetType"]   = 1,
         ["durationType"] = 0,
-        ["duration"]     = TURN_SECONDS,
+        ["duration"]     = 1,
         ["sourceID"]     = sprite.m_id,
         ["sourceTarget"] = sprite.m_id,
         ["m_sourceRes"]  = TAG,
@@ -196,12 +198,10 @@ local function holdOthers(actingId)
         if entry.id == actingId then
             entry.held = false
         else
+            state.lastPulse = 0 -- renew the roots on the next tick
             local other = EEex_GameObject_Get(entry.id)
             if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
-                if not entry.held then
-                    applyRooted(other)
-                    entry.held = true
-                end
+                entry.held = true
                 cancelCurrentAction(other, false)
             end
         end
@@ -342,7 +342,7 @@ function BG5E.turn.effects()
         if not sprite then say("Select exactly one character first.") return end
         local now, count = gameTime(), 0
         EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
-            if effect.m_durationType == TIMED_ABSOLUTE and effect.m_sourceRes:get() ~= TAG then
+            if effect.m_durationType == TIMED_ABSOLUTE and string.upper(effect.m_sourceRes:get()) ~= TAG then
                 count = count + 1
                 say(string.format("  effect %d from %s: %.1f rounds left", effect.m_effectId,
                     effect.m_sourceRes:get(), (effect.m_duration - now) / TICKS_PER_ROUND))
@@ -428,9 +428,27 @@ function BG5E_Turn_Tick()
 
         if state.movedFeet >= BG5E.turn.speedFeet and not state.outOfMovement then
             state.outOfMovement = true
-            applyRooted(sprite)
+            state.lastPulse = 0
             say(nameOf(sprite) .. " is out of movement.")
         end
+        -- Renew the one-second roots: on everyone who is held, and on the
+        -- acting creature once its movement is spent.
+        local clock = Infinity_GetClockTicks()
+        if clock - (state.lastPulse or 0) > 600 then
+            state.lastPulse = clock
+            if state.outOfMovement then applyRooted(sprite) end
+            if state.mode == "hold" then
+                for _, entry in ipairs(state.order) do
+                    if entry.held then
+                        local other = EEex_GameObject_Get(entry.id)
+                        if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
+                            applyRooted(other)
+                        end
+                    end
+                end
+            end
+        end
+
         if state.outOfMovement then
             -- Stop the walk itself, so the creature does not march in place.
             cancelCurrentAction(sprite, true)

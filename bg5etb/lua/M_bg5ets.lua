@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.14).
+-- Turn-Based 5e: automated self-test (v0.0.15).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -122,6 +122,7 @@ local function watchBegin(sprite)
         sprite = sprite, name = T._nameOf(sprite), seen = {}, before = partyHp(),
         hits0 = T._state.hits or 0, x0 = sprite.m_pos.x, y0 = sprite.m_pos.y,
         index0 = T._state.index, started = Infinity_GetClockTicks(),
+        seqs = {},
     }
 end
 
@@ -130,11 +131,16 @@ local function watchPoll()
     local w, state = ctx.w, T._state
     if state.active and state.index == w.index0 and Infinity_GetClockTicks() - w.started < 9000 then
         w.seen[actionId(w.sprite)] = true
+        w.seqs[sequence(w.sprite)] = true
         return false
     end
     local ids = {}
     for id in pairs(w.seen) do table.insert(ids, tostring(id)) end
     table.sort(ids)
+    local seqs = {}
+    for id in pairs(w.seqs) do table.insert(seqs, tostring(id)) end
+    table.sort(seqs)
+    out(string.format("ENEMY TURN %s: animation sequences {%s}", w.name, table.concat(seqs, ",")))
     out(string.format("ENEMY TURN %s: action ids seen {%s}; moved %d px; party HP %d -> %d; weapon hits %d; turn ended by itself after %.1f s: %s",
         w.name, table.concat(ids, ","),
         math.abs(w.sprite.m_pos.x - w.x0) + math.abs(w.sprite.m_pos.y - w.y0),
@@ -179,7 +185,8 @@ local SCRIPT = {
         end
         ctx.me = sprite
         ctx.myName = T._nameOf(sprite)
-        out("PARTY TURN: " .. ctx.myName)
+        out(string.format("PARTY TURN: %s at %d,%d; moved so far %.0f ft",
+            ctx.myName, sprite.m_pos.x, sprite.m_pos.y, T._state.movedFeet))
         -- 1. Pauses should end by themselves.
         try("pause test", function()
             if paused() == false then EEex_GameState_TogglePause(false) end
@@ -259,9 +266,12 @@ local SCRIPT = {
     function()
         local me, state = ctx.me, T._state
         out(string.format("Movement used before the walk test: %.0f of %d ft", state.movedFeet, T.speedFeet))
+        -- Walk back toward where the party came from (known to be walkable).
+        local tx, ty = me.m_pos.x + 1200, me.m_pos.y
+        if ctx.walkTo then tx, ty = ctx.walkTo.x, ctx.walkTo.y end
+        out(string.format("Walk order: from %d,%d to %d,%d", me.m_pos.x, me.m_pos.y, tx, ty))
         try("order move", function()
-            EEex_Action_QueueResponseStringOnAIBase(
-                string.format("MoveToPoint([%d.%d])", math.max(50, me.m_pos.x - 1200), me.m_pos.y), me)
+            EEex_Action_QueueResponseStringOnAIBase(string.format("MoveToPoint([%d.%d])", tx, ty), me)
         end)
         return 7000
     end,
@@ -316,7 +326,7 @@ local SCRIPT = {
     end,
 }
 
-function BG5E.selftest(anchorSprite, keepLog)
+function BG5E.selftest(anchorSprite, keepLog, walkTo)
     T = BG5E.turn
     if steps then
         Infinity_DisplayString("[BG5e test] already running")
@@ -327,7 +337,7 @@ function BG5E.selftest(anchorSprite, keepLog)
         return
     end
     if not keepLog then lines, savedCount = {}, 0 end
-    warned, ctx = false, { anchor = anchorSprite }
+    warned, ctx = false, { anchor = anchorSprite, walkTo = walkTo }
     steps, stepIndex, wakeAt = SCRIPT, 1, 0
     if not T._state.tickSeen then
         pcall(EEex_Menu_LoadFile, "BG5ETICK")
@@ -451,6 +461,7 @@ function BG5E_Auto_Tick()
         local party = partyMembers()
         local leader = party[1]
         if not leader then quitGame("no party member found") return end
+        auto.home = auto.home or { x = leader.m_pos.x, y = leader.m_pos.y }
         if worldScreen:CheckIfPaused() then EEex_GameState_TogglePause(false) end
         -- Keep walking to the hostile we picked first; search again only if
         -- it has died or vanished.
@@ -488,7 +499,7 @@ function BG5E_Auto_Tick()
             out(string.format("AUTO arrived: target now at %d px after %.1f s", d, waited / 1000))
             auto.leader = leader
             setStage("test")
-            BG5E.selftest(leader, true)
+            BG5E.selftest(leader, true, auto.home)
         end
 
     elseif stage == "test" then
