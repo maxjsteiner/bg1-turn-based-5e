@@ -39,7 +39,10 @@
 BG5E = BG5E or {}
 BG5E.turn = BG5E.turn or {}
 
-BG5E.turn.speedFeet = 30
+-- 5e walking speed is 30 ft; Max asked (2026-12-08) to start with half of it.
+BG5E.turn.baseSpeedFeet = 30
+BG5E.turn.speedFactor = 0.5
+BG5E.turn.speedFeet = BG5E.turn.baseSpeedFeet * BG5E.turn.speedFactor
 BG5E.turn.enemySeconds = 8
 BG5E.turn.logHits = true
 BG5E.turn.freezeMode = "hold"
