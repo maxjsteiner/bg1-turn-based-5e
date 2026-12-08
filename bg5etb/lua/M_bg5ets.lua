@@ -1,4 +1,4 @@
--- Turn-Based 5e: automated self-test (v0.0.16).
+-- Turn-Based 5e: automated self-test (v0.0.17).
 --
 --   BG5E.selftest()   run in a loaded game with one party member selected and
 --                     hostile creatures nearby. Takes about a minute. Do not
@@ -116,13 +116,36 @@ local function testEffectTicksLeft(sprite)
     return left
 end
 
+local function nearestPartyDistance(sprite)
+    local best = nil
+    for _, item in ipairs(everyone()) do
+        if T._sideOf(item.sprite) == "party" then
+            local dx, dy = item.sprite.m_pos.x - sprite.m_pos.x, item.sprite.m_pos.y - sprite.m_pos.y
+            local d = math.sqrt(dx * dx + dy * dy)
+            if not best or d < best then best = d end
+        end
+    end
+    return best or -1
+end
+
+local function effectList(sprite)
+    local parts = {}
+    pcall(function()
+        EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
+            table.insert(parts, string.format("%d/%s/%d", effect.m_effectId,
+                effect.m_sourceRes:get(), effect.m_duration - T._gameTime()))
+        end)
+    end)
+    return table.concat(parts, " ")
+end
+
 -- Watching one hostile turn: which actions it runs and whether anyone is hurt.
 local function watchBegin(sprite)
     ctx.w = {
         sprite = sprite, name = T._nameOf(sprite), seen = {}, before = partyHp(),
         hits0 = T._state.hits or 0, x0 = sprite.m_pos.x, y0 = sprite.m_pos.y,
         index0 = T._state.index, started = Infinity_GetClockTicks(),
-        seqs = {},
+        seqs = {}, dist0 = nearestPartyDistance(sprite),
     }
 end
 
@@ -132,6 +155,11 @@ local function watchPoll()
     if state.active and state.index == w.index0 and Infinity_GetClockTicks() - w.started < 9000 then
         w.seen[actionId(w.sprite)] = true
         w.seqs[sequence(w.sprite)] = true
+        if not w.effectsLogged and Infinity_GetClockTicks() - w.started > 2500 then
+            w.effectsLogged = true
+            out(string.format("ENEMY TURN %s: 2.5 s in, timed effects (opcode/source/ticks left): %s",
+                w.name, effectList(w.sprite)))
+        end
         return false
     end
     local ids = {}
@@ -140,7 +168,8 @@ local function watchPoll()
     local seqs = {}
     for id in pairs(w.seqs) do table.insert(seqs, tostring(id)) end
     table.sort(seqs)
-    out(string.format("ENEMY TURN %s: animation sequences {%s}", w.name, table.concat(seqs, ",")))
+    out(string.format("ENEMY TURN %s: animation sequences {%s}; distance to nearest party member %d -> %d px",
+        w.name, table.concat(seqs, ","), w.dist0, nearestPartyDistance(w.sprite)))
     out(string.format("ENEMY TURN %s: action ids seen {%s}; moved %d px; party HP %d -> %d; weapon hits %d; turn ended by itself after %.1f s: %s",
         w.name, table.concat(ids, ","),
         math.abs(w.sprite.m_pos.x - w.x0) + math.abs(w.sprite.m_pos.y - w.y0),

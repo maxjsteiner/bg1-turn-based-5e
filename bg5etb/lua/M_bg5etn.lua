@@ -1,4 +1,4 @@
--- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.16).
+-- Turn-Based 5e: Phase 1 turn-loop experiment (v0.0.17).
 --
 -- Builds an initiative order from the creatures near the selected character and
 -- hands the engine's Time Stop from one creature to the next, so only one
@@ -478,6 +478,9 @@ function BG5E_Turn_Tick()
         if state.outOfMovement then
             -- Stop the walk itself, so the creature does not march in place.
             cancelCurrentAction(sprite, true)
+            -- and put the walking animation back to standing.
+            local okSeq, seq = pcall(function() return sprite.m_nSequence end)
+            if okSeq and seq == 10 then standIdle(sprite) end
         end
 
         if state.enemyDeadline and Infinity_GetClockTicks() >= state.enemyDeadline then
