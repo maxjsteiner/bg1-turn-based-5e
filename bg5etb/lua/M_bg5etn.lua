@@ -5,7 +5,7 @@
 -- creature can act at a time. Everything is manual for now:
 --
 --   BG5E.turn.start()   roll initiative for everyone nearby and begin round 1
---   BG5E.turn.next()    end the current turn (also bound to the End key)
+--   BG5E.turn.next()    end the current turn (also bound to Space and End)
 --   BG5E.turn.stop()    end turn-based mode and unfreeze everyone
 --   BG5E.turn.order()   print the initiative order again
 --
@@ -111,7 +111,7 @@ local function advance()
         if sprite then
             if previous then removeOurEffects(previous) end
             applyTimeStop(sprite, TURN_SECONDS)
-            say("Turn: " .. nameOf(sprite) .. "  (End key or BG5E.turn.next() to finish)")
+            say("Turn: " .. nameOf(sprite) .. "  (Space to end the turn)")
             return
         end
     end
@@ -189,12 +189,24 @@ function BG5E.turn.stop()
     end)
 end
 
--- End key ends the current turn while turn-based mode is on.
+-- Space ends the current turn while turn-based mode is on. A turn never ends on
+-- a timer. Space is also the engine's pause key, so the pause it triggers is
+-- toggled straight back; set BG5E.turn.cancelPause = false if that misbehaves.
+-- The End key does the same without touching pause.
+BG5E.turn.cancelPause = true
+
 if EEex_Key_AddPressedListener then
     EEex_Key_AddPressedListener(function(key)
         if not state.active then return end
-        local ok, endKey = pcall(EEex_Key_GetFromName, "End")
-        if ok and key == endKey and worldScreen == e:GetActiveEngine() then
+        if worldScreen ~= e:GetActiveEngine() then return end
+        local okSpace, spaceKey = pcall(EEex_Key_GetFromName, "Space")
+        local okEnd, endKey = pcall(EEex_Key_GetFromName, "End")
+        if okSpace and key == spaceKey then
+            if BG5E.turn.cancelPause then
+                pcall(EEex_GameState_TogglePause, false)
+            end
+            BG5E.turn.next()
+        elseif okEnd and key == endKey then
             BG5E.turn.next()
         end
     end)
