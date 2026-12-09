@@ -291,10 +291,39 @@ local WEAPON_5E = {
     [15] = { "longbow", 1, 8, ranged = true },
     [29] = { "spear", 1, 6 },
     [30] = { "halberd", 1, 10 },
-    [44] = { "club", 1, 4 },
-    [57] = { "greatsword", 2, 6 },
-    [69] = { "longsword", 1, 8 }, -- bastard sword
 }
+-- The weapon proficiency byte of the item (0x31) tells weapons apart that
+-- share a category (read from the game's items, 2026-12-08); it wins over
+-- the category where it is known.
+local WEAPON_BY_PROF = {
+    [89]  = { "longsword", 1, 8 },   -- bastard sword
+    [90]  = { "longsword", 1, 8 },
+    [91]  = { "shortsword", 1, 6, finesse = true },
+    [92]  = { "battleaxe", 1, 8 },
+    [93]  = { "greatsword", 2, 6 },
+    [94]  = { "longsword", 1, 8 },   -- katana
+    [95]  = { "scimitar", 1, 6, finesse = true }, -- scimitar, wakizashi, ninjato
+    [96]  = { "dagger", 1, 4, finesse = true },
+    [97]  = { "warhammer", 1, 8 },
+    [98]  = { "spear", 1, 6 },
+    [99]  = { "halberd", 1, 10 },
+    [101] = { "mace", 1, 6 },
+    [102] = { "quarterstaff", 1, 6 },
+    [103] = { "light crossbow", 1, 8, ranged = true },
+    [104] = { "longbow", 1, 8, ranged = true },
+    [105] = { "shortbow", 1, 6, ranged = true },
+    [106] = { "dart", 1, 4, finesse = true, ranged = true },
+    [107] = { "sling", 1, 4, ranged = true },
+    [115] = { "club", 1, 4 },
+}
+local HEAVY_CROSSBOW = { "heavy crossbow", 1, 10, ranged = true }
+local HANDAXE = { "handaxe", 1, 6 }
+local function weaponKind(name, data, thrown)
+    if data.prof == 103 and name == "XBOW01" then return HEAVY_CROSSBOW end
+    -- Throwing axes share the battle axe's category and proficiency.
+    if data.prof == 92 and thrown then return HANDAXE end
+    return WEAPON_BY_PROF[data.prof or 0] or WEAPON_5E[data.type]
+end
 local AMMO_TYPES = { [5] = true, [14] = true, [31] = true }
 local LAUNCHER_TYPES = { [15] = true, [18] = true, [27] = true }
 
@@ -313,13 +342,19 @@ function BG5E.rules.weapon(sprite)
     local name, data = itemInSlot(sprite, slot)
     if not data then return nil end
     local magic = math.max(0, math.min(3, data.ench or 0))
-    local kind, source = WEAPON_5E[data.type], name
+    local thrown = false
+    pcall(function()
+        local eq = sprite.m_equipment
+        local t = eq.m_items:get(slot):GetAbility(eq.m_selectedWeaponAbility).type
+        thrown = (t == 2 or t == 4)
+    end)
+    local kind, source = weaponKind(name, data, thrown), name
     if AMMO_TYPES[data.type] then
         -- The slot in use is the ammunition; the launcher is a weapon slot.
         for launcherSlot = 35, 38 do
             local launcherName, launcher = itemInSlot(sprite, launcherSlot)
             if launcher and LAUNCHER_TYPES[launcher.type] then
-                kind = WEAPON_5E[launcher.type]
+                kind = weaponKind(launcherName, launcher, false)
                 -- 5e adds the bonuses of magic ammunition and a magic launcher.
                 magic = math.min(3, magic + math.max(0, launcher.ench or 0))
                 source = launcherName .. " with " .. name
