@@ -781,7 +781,7 @@ end
 -- The acting creature wants to attack `target`: do it now if in reach,
 -- otherwise remember it and resolve when the creature gets there.
 -- Returns "done", "pending" or "refused".
-local function wantAttack(attacker, target)
+local function wantAttack(attacker, target, force)
     if (state.attacksLeft or 0) <= 0 then
         if not state.saidSpent then
             state.saidSpent = true
@@ -790,7 +790,7 @@ local function wantAttack(attacker, target)
         return "refused"
     end
     local weapon = weaponOf(attacker)
-    if weapon.ranged or feetBetween(attacker, target) <= MELEE_REACH_FEET then
+    if force or weapon.ranged or feetBetween(attacker, target) <= MELEE_REACH_FEET then
         state.attacksLeft = state.attacksLeft - 1
         state.pendingTargetId = nil
         resolveAttack(attacker, target)
@@ -878,6 +878,30 @@ local function combatTick(sprite)
                 nameOf(sprite), nameOf(target), feetBetween(sprite, target)))
             state.pendingTargetId = nil
             if sideOf(sprite) == "hostile" then state.endAt = clock + 500 end
+        end
+        -- A hostile creature that stands still while it still wants to
+        -- attack is blocked (by other creatures, usually). After one second
+        -- without moving it attacks if it is within 10 ft (large bodies keep
+        -- their centres apart), otherwise it gives up the turn.
+        if state.pendingTargetId and sideOf(sprite) == "hostile" then
+            local x, y = sprite.m_pos.x, sprite.m_pos.y
+            if state.stallX ~= x or state.stallY ~= y or state.stallId ~= sprite.m_id then
+                state.stallX, state.stallY, state.stallId, state.stallAt = x, y, sprite.m_id, clock
+            elseif clock - state.stallAt > 1000 then
+                state.stallAt = clock
+                if feetBetween(sprite, target) <= 10 then
+                    cancelCurrentAction(sprite, false)
+                    stopWalk(sprite)
+                    note(string.format("%s is blocked %.0f ft from %s and attacks from there.",
+                        nameOf(sprite), feetBetween(sprite, target), nameOf(target)))
+                    afterEnemyAttack(wantAttack(sprite, target, true))
+                else
+                    note(string.format("%s is blocked and cannot reach %s this turn (%.0f ft away).",
+                        nameOf(sprite), nameOf(target), feetBetween(sprite, target)))
+                    state.pendingTargetId = nil
+                    state.endAt = clock + 500
+                end
+            end
         end
     end
 end
