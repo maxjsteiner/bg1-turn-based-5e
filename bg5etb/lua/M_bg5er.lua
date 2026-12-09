@@ -138,6 +138,65 @@ local function stat(sprite, id, default)
     return default
 end
 
+-- Armour class the 5e way, from what the creature wears. The installer wrote
+-- BG5E.itemData (see bg5etb.tp2): for each item its category, enchantment,
+-- the 2e armour class it sets and the bonus it adds.
+--   body armour: 2e base 8 leather 11 + Dex, 7 studded leather 12 + Dex,
+--     6 hide 12 + Dex (max 2), 5 chain mail 16, 4 splint 17, 3 or better plate 18
+--   magic armour and shields add their enchantment (at most +3)
+--   shield +2; rings, cloaks and the like add their bonus (at most +3 in all)
+--   bracers that set an armour class count as Bracers of Defense: +2 when no
+--     body armour and no shield is worn
+-- Returns the armour class and a short breakdown, or nil if nothing could be read.
+local WORN_SLOTS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+function BG5E.rules.armorClass(sprite, dexMod)
+    if type(BG5E.itemData) ~= "table" then return nil end
+    local worn, readAny = {}, false
+    for _, slot in ipairs(WORN_SLOTS) do
+        local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
+        if ok and type(name) == "string" and name ~= "" then
+            readAny = true
+            local data = BG5E.itemData[string.upper(name)]
+            if data then table.insert(worn, { slot = slot, name = name, data = data }) end
+        end
+    end
+    if not readAny then return nil end
+
+    local base, dexCap, armourName, armourEnch = 10, nil, "no armour", 0
+    local shield, shieldEnch, extras, bracers = 0, 0, 0, false
+    for _, item in ipairs(worn) do
+        local d = item.data
+        if d.type == 2 and d.base >= 0 then
+            local ench = math.max(0, math.min(3, d.ench))
+            local natural = d.base + ench -- the 2e value of the non-magical armour
+            armourEnch = ench
+            if natural >= 8 then base, dexCap, armourName = 11, nil, "leather"
+            elseif natural == 7 then base, dexCap, armourName = 12, nil, "studded leather"
+            elseif natural == 6 then base, dexCap, armourName = 12, 2, "hide"
+            elseif natural == 5 then base, dexCap, armourName = 16, 0, "chain mail"
+            elseif natural == 4 then base, dexCap, armourName = 17, 0, "splint"
+            else base, dexCap, armourName = 18, 0, "plate" end
+        elseif d.type == 12 then
+            shield, shieldEnch = 2, math.max(0, math.min(3, d.ench))
+        elseif d.base >= 0 then
+            bracers = true
+        end
+        if d.type ~= 2 and d.type ~= 12 and d.bonus > 0 then extras = extras + d.bonus end
+    end
+    if extras > 3 then extras = 3 end
+    local dex = dexMod or 0
+    if dexCap and dex > dexCap then dex = dexCap end
+    local bracerBonus = (bracers and armourName == "no armour" and shield == 0) and 2 or 0
+    local total = base + armourEnch + dex + shield + shieldEnch + extras + bracerBonus
+    local parts = { armourName .. " " .. base }
+    if armourEnch > 0 then table.insert(parts, "magic +" .. armourEnch) end
+    if dex ~= 0 then table.insert(parts, string.format("Dex %+d", dex)) end
+    if shield > 0 then table.insert(parts, "shield +" .. (shield + shieldEnch)) end
+    if bracerBonus > 0 then table.insert(parts, "bracers +2") end
+    if extras > 0 then table.insert(parts, "other items +" .. extras) end
+    return total, table.concat(parts, ", ")
+end
+
 -- Everything the combat code and the character screen need for one creature.
 function BG5E.rules.character(sprite)
     local sheet = { abilities = {}, mods = {}, saves = {}, saveProficient = {} }
@@ -147,7 +206,16 @@ function BG5E.rules.character(sprite)
     sheet.classes, sheet.rawLevels = {}, {}
     sheet.level = 1
     for index, name in ipairs(names) do
-        local level = math.max(1, stat(sprite, LEVEL_STATS[index], 1))
+        local level = stat(sprite, LEVEL_STATS[index], 0)
+        if level <= 0 then
+            -- Some creatures report no level through the stats; try the
+            -- creature file's own level fields.
+            for _, field in ipairs({ "m_level" .. index, "m_nLevel" .. index }) do
+                local okL, value = pcall(function() return sprite.m_baseStats[field] end)
+                if okL and type(value) == "number" and value > 0 then level = value break end
+            end
+        end
+        level = math.max(1, level)
         table.insert(sheet.classes, { name = name, level = level })
         -- Character level for the proficiency bonus: the highest class level
         -- (2e multiclass levels are not added up; a placeholder until Max
@@ -175,6 +243,9 @@ function BG5E.rules.character(sprite)
     -- Armour class: the engine's descending value turned around (10 stays 10,
     -- plate mail's 3 becomes 17). Includes whatever the gear and Dexterity add.
     sheet.armorClass = 20 - stat(sprite, 2, 10)
+    sheet.armorDetail = "engine value turned around"
+    local okA, ac, detail = pcall(BG5E.rules.armorClass, sprite, sheet.mods.dex)
+    if okA and ac then sheet.armorClass, sheet.armorDetail = ac, detail end
     sheet.maxHp = stat(sprite, 1, 0)
     local okH, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
     sheet.hp = okH and hp or 0
@@ -208,8 +279,8 @@ function BG5E.rules.describe(sprite, name)
         table.insert(saves, string.format("%s %+d%s", string.upper(key), s.saves[key], s.saveProficient[key] and "*" or ""))
     end
     return {
-        string.format("%s: %s (class id %d, engine level stats %s), character level %d, proficiency bonus +%d, AC %d, hit points %d/%d, initiative %+d",
-            name or "?", s.class, s.classId, table.concat(s.rawLevels, "/"), s.level, s.proficiency, s.armorClass, s.hp, s.maxHp, s.initiative),
+        string.format("%s: %s (class id %d, engine level stats %s), character level %d, proficiency bonus +%d, AC %d (%s), hit points %d/%d, initiative %+d",
+            name or "?", s.class, s.classId, table.concat(s.rawLevels, "/"), s.level, s.proficiency, s.armorClass, s.armorDetail, s.hp, s.maxHp, s.initiative),
         "  " .. table.concat(abilities, ", "),
         "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
         string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",

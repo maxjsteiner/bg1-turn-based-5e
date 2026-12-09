@@ -51,7 +51,7 @@ function BG5E.ui.combatText(sprite, shown)
     end
     add("Class", s.class)
     add("Hit Points", s.hp .. "/" .. s.maxHp)
-    add("Armor Class", s.armorClass)
+    add("Armor Class", s.armorClass, s.armorDetail)
     add("Proficiency Bonus", string.format("%+d", s.proficiency))
     add("Initiative", string.format("%+d", s.initiative))
     add("Attack Bonus", string.format("melee %+d, ranged %+d", s.meleeAttack, s.rangedAttack))

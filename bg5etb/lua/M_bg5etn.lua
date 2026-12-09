@@ -602,6 +602,10 @@ local function resolveAttack(attacker, target)
         attackBonus = math.max(attackBonus, 22 - statOf(attacker, 7, 20))
     end
     local armorClass = 20 - statOf(target, 2, 10)
+    if sideOf(target) == "party" and BG5E.rules and BG5E.rules.character then
+        local okT, sheet = pcall(BG5E.rules.character, target)
+        if okT and sheet then armorClass = sheet.armorClass end
+    end
     local source = ""
     local attackerBlock, targetBlock = monsterOf(attacker), monsterOf(target)
     if attackerBlock then

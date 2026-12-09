@@ -205,6 +205,16 @@ local SCRIPT = {
             local ok, value = pcall(EEex_Sprite_GetStat, sprite, 147)
             table.insert(seen, entry.name .. "=" .. tostring(ok and value or "?"))
         end
+        try("item data", function()
+            local count = 0
+            for _ in pairs(BG5E.itemData or {}) do count = count + 1 end
+            local function show(name)
+                local d = BG5E.itemData and BG5E.itemData[name]
+                return name .. "=" .. (d and string.format("type %d ench %d base %d bonus %d", d.type, d.ench, d.base, d.bonus) or "missing")
+            end
+            out(string.format("ITEMS: %d items with armour class data; %s; %s; %s; %s; %s; %s", count,
+                show("LEAT01"), show("CHAN01"), show("PLAT01"), show("PLAT04"), show("SHLD04"), show("RING06")))
+        end)
         try("character screen", function()
             out(string.format("UI: wrappers installed %s time(s); updateAttrTable is a %s, getStat is a %s, uiStrings.THAC0_LABEL = %s; last error: %s",
                 tostring(BG5E.ui.installs), type(updateAttrTable), type(getStat),
