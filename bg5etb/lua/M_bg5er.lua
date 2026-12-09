@@ -120,10 +120,10 @@ BG5E.rules.challenge = {
 }
 
 -- Experience: the party keeps its engine experience points, read on the 5e
--- scale as engine XP x xpFactor (0.2 puts Baldur's Gate's cap of 161,000 at
--- 5e level 8; a tuning value, Max's call). A monster's reward is its 5e XP
+-- scale as engine XP x xpFactor (0.3, chosen by Max 2026-12-08, puts the cap of 161,000 at
+-- 5e level 9). A monster's reward is its 5e XP
 -- divided by the same factor, so a kill is worth its 5e value on that scale.
-BG5E.rules.xpFactor = 0.2
+BG5E.rules.xpFactor = 0.3
 BG5E.rules.levelFromXp = true
 local XP_LEVELS = { 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
     85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000 }
