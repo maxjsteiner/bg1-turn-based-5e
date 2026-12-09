@@ -72,8 +72,8 @@ function BG5E.ui.combatText(sprite, shown)
         table.insert(saves, string.format("%s %+d%s", ABILITY_NAMES[key], s.saves[key],
             s.saveProficient[key] and " (proficient)" or ""))
     end
-    if (s.itemSaveAll or 0) ~= 0 then
-        table.insert(saves, string.format("(includes %+d to all from items)", s.itemSaveAll))
+    if type(s.itemNotes) == "table" and #s.itemNotes > 0 then
+        table.insert(saves, "(item bonuses included, see From Worn Items)")
     end
     add("Saving Throws", "", table.concat(saves, "\n"))
     add("Resistances", #s.resist > 0 and table.concat(s.resist, ", ") or "none",

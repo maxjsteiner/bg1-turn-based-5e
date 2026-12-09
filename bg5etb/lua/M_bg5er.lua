@@ -384,6 +384,16 @@ end
 --     damage of that type (Max 2026-12-08). Missile resistance counts
 --     against piercing from ranged weapons only. Magic resistance is only
 --     recorded for now (5e: advantage on saves against spells).
+-- The item's name as the game shows it; the file name if it cannot be read.
+function BG5E.rules.itemName(resref)
+    resref = string.upper(resref or "")
+    local ref = type(BG5E.itemNameRef) == "table" and BG5E.itemNameRef[resref] or nil
+    if type(ref) == "number" and ref >= 0 and type(Infinity_FetchString) == "function" then
+        local ok, text = pcall(Infinity_FetchString, ref)
+        if ok and type(text) == "string" and text ~= "" then return text end
+    end
+    return resref
+end
 local RESIST_BITS = {
     { 1, "acid" }, { 2, "cold" }, { 4, "lightning" }, { 8, "fire" }, { 16, "force" },
     { 32, "slashing" }, { 64, "bludgeoning" }, { 128, "piercing" }, { 256, "missile" },
@@ -425,7 +435,7 @@ function BG5E.rules.itemBonuses(sprite)
                     table.insert(parts, "resist " .. bit[2])
                 end
             end
-            table.insert(out.items, string.upper(name) .. ": " .. table.concat(parts, ", "))
+            table.insert(out.items, BG5E.rules.itemName(name) .. ": " .. table.concat(parts, ", "))
         end
     end
     return out

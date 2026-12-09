@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.58~
+VERSION ~0.0.59~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -46,6 +46,8 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
     READ_BYTE  0x31 bg5e_prof
     READ_LONG  0x18 bg5e_flags
     READ_LONG  0x60 bg5e_ench
+    READ_SLONG 0x0c bg5e_nameref
+    PATCH_IF (bg5e_nameref < 0) BEGIN READ_SLONG 0x08 bg5e_nameref END
     READ_LONG  0x6a bg5e_fx_off
     READ_SHORT 0x6e bg5e_fx_idx
     READ_SHORT 0x70 bg5e_fx_cnt
@@ -104,7 +106,7 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
       END
     END
     PATCH_IF (bg5e_found = 1 OR bg5e_type = 2 OR bg5e_type = 12 OR bg5e_ench > 0 OR bg5e_type = 5 OR bg5e_type = 14 OR bg5e_type = 31 OR (bg5e_type >= 15 AND bg5e_type <= 30) OR bg5e_type = 44 OR bg5e_type = 57 OR bg5e_type = 69) BEGIN
-      SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%)
+      SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%, %bg5e_nameref%)
 ~
     END
     // Extra damage a weapon or missile deals on a hit: damage effects
@@ -133,7 +135,7 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
       END
     END
     PATCH_IF (bg5e_sd != 0 OR bg5e_sw != 0 OR bg5e_sp != 0 OR bg5e_sb != 0 OR bg5e_ss != 0 OR bg5e_res != 0) BEGIN
-      SPRINT bg5e_items ~%bg5e_items%BG5E.itemFx("%SOURCE_RES%", %bg5e_sd%, %bg5e_sw%, %bg5e_sp%, %bg5e_sb%, %bg5e_ss%, %bg5e_res%)
+      SPRINT bg5e_items ~%bg5e_items%BG5E.itemFx("%SOURCE_RES%", %bg5e_sd%, %bg5e_sw%, %bg5e_sp%, %bg5e_sb%, %bg5e_ss%, %bg5e_res%, %bg5e_nameref%)
 ~
     END
   END
@@ -144,7 +146,10 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
 BG5E = BG5E or {}
 BG5E.itemData = {}
 BG5E.itemFxData = {}
-function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype)
+-- Name string numbers of the items (identified name), for the screens.
+BG5E.itemNameRef = {}
+function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype, nameRef)
+    BG5E.itemNameRef[string.upper(name)] = nameRef
     BG5E.itemData[string.upper(name)] = { type = itemType, ench = ench, base = base, bonus = bonus,
         prof = prof or 0, twoHanded = (math.floor((flags or 0) / 2) % 2) == 1, dtype = dtype or 0 }
 end
@@ -162,7 +167,8 @@ function BG5E.itemHit(name, dmg, fixed, count, sides, high, low, save, target)
 end
 -- Worn-item effects: the five old saving throw changes (death, wands,
 -- polymorph, breath, spells; positive = better) and a bit set of resistances.
-function BG5E.itemFx(name, death, wands, poly, breath, spells, res)
+function BG5E.itemFx(name, death, wands, poly, breath, spells, res, nameRef)
+    BG5E.itemNameRef[string.upper(name)] = nameRef
     BG5E.itemFxData[string.upper(name)] = { saves = { death, wands, poly, breath, spells }, res = res }
 end
 %bg5e_items%
