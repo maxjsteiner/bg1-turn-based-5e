@@ -479,7 +479,7 @@ local function resolveAttack(attacker, target)
         ["sourceTarget"] = target.m_id,
     })
     local okHp, hpBefore = pcall(function() return target.m_baseStats.m_hitPoints end)
-    note(string.format("%s: %s for %d (%dd%d%+d); target had %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
+    note(string.format("%s: %s for %d (%dd%d%+d); target now has %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
         damage, diceCount, weapon.dice, weapon.bonus + abilityMod, tostring(okHp and hpBefore)))
     return true
 end
