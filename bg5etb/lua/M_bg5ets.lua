@@ -463,12 +463,18 @@ local SCRIPT = {
             -- 10. Three failed death saves: dead.
             T._fail(sprite, 3, "self-test")
         end)
-        return 3500
+        return 6000
     end,
     function()
         try("death", function()
             local sprite = EEex_GameObject_Get(ctx.downId)
-            out(string.format("TEST three failures: dead=%s (want true)", tostring(sprite == nil or T._isDead(sprite))))
+            local tries = "?"
+            for _, entry in ipairs(T._state.order) do
+                if entry.id == ctx.downId then tries = tostring(entry.killTries) end
+            end
+            out(string.format("TEST three failures: dead=%s (want true); kill attempts %s; hit points %s",
+                tostring(sprite == nil or T._isDead(sprite)), tries,
+                tostring(sprite and sprite.m_baseStats.m_hitPoints)))
             -- 11. With every hostile dead the mode must end at the next turn change.
             local killed = 0
             for _, entry in ipairs(T._state.order) do

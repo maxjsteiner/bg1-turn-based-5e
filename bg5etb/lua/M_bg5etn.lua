@@ -531,8 +531,10 @@ local function healthTick()
         local sprite = EEex_GameObject_Get(entry.id)
         if sprite and EEex_GameObject_IsSprite(sprite) and sideOf(sprite) == "party" and not isDead(sprite) then
             if entry.dead then
+                -- Repeated with every pulse until the creature is really dead:
+                -- a hit point floor still running would block the first try.
                 if entry.killAt and clock >= entry.killAt then
-                    entry.killAt = nil
+                    entry.killTries = (entry.killTries or 0) + 1
                     killNow(sprite)
                 end
             else
