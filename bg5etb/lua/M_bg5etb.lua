@@ -6,7 +6,7 @@
 --     BG5E.hello()
 
 BG5E = BG5E or {}
-BG5E.version = "0.0.50"
+BG5E.version = "0.0.52"
 
 -- True when EEex has loaded before this file. EEex's own bootstrap file sorts
 -- earlier in the override folder, so it should already be present here.

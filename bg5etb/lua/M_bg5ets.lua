@@ -220,6 +220,19 @@ local SCRIPT = {
             end
             out(string.format("ITEMFX: %d items change saves or resistances while worn; %s; %s; %s; %s; %s", fxCount,
                 showFx("RING06"), showFx("CLCK01"), showFx("RING02"), showFx("PLAT06"), showFx("HELM03")))
+            local hitCount = 0
+            for _ in pairs(BG5E.itemHitData or {}) do hitCount = hitCount + 1 end
+            local function showHit(name)
+                local list = BG5E.itemHitData and BG5E.itemHitData[name]
+                if not list then return name .. "=none" end
+                local parts = {}
+                for _, h in ipairs(list) do
+                    table.insert(parts, string.format("type %d %d+%dd%d chance %d-%d save %d", h.dmg, h.fixed, h.count, h.sides, h.low, h.high, h.save))
+                end
+                return name .. "=" .. table.concat(parts, " & ")
+            end
+            out(string.format("ITEMHIT: %d weapons and missiles deal extra damage on a hit; %s; %s; %s; %s; %s", hitCount,
+                showHit("SW1H24"), showHit("SW1H06"), showHit("AROW08"), showHit("AROW04"), showHit("DAGG04")))
             out(string.format("ITEMS: %d items with armour, weapon or magic data; %s; %s; %s; %s; %s; %s", count,
                 show("LEAT01"), show("CHAN01"), show("PLAT01"), show("PLAT04"), show("SHLD04"), show("RING06")))
         end)

@@ -349,6 +349,7 @@ function BG5E.rules.weapon(sprite)
         thrown = (t == 2 or t == 4)
     end)
     local kind, source = weaponKind(name, data, thrown), name
+    local hitItems = { name }
     if AMMO_TYPES[data.type] then
         -- The slot in use is the ammunition; the launcher is a weapon slot.
         for launcherSlot = 35, 38 do
@@ -358,13 +359,14 @@ function BG5E.rules.weapon(sprite)
                 -- 5e adds the bonuses of magic ammunition and a magic launcher.
                 magic = math.min(3, magic + math.max(0, launcher.ench or 0))
                 source = launcherName .. " with " .. name
+                table.insert(hitItems, launcherName)
                 break
             end
         end
     end
     if not kind then return nil end
     return { name = kind[1], count = kind[2], dice = kind[3], finesse = kind.finesse or false,
-        ranged = kind.ranged or false, magic = magic, damageType = BG5E.rules.damageType(data.dtype),
+        ranged = kind.ranged or false, magic = magic, hitItems = hitItems, damageType = BG5E.rules.damageType(data.dtype),
         detail = string.format("%s (%s, category %d): %dd%d, magic +%d%s", kind[1], source, data.type,
             kind[2], kind[3], magic, kind.finesse and ", finesse" or "") }
 end
@@ -433,6 +435,39 @@ end
 local DAMAGE_TYPE = { [1] = "piercing", [2] = "bludgeoning", [3] = "slashing", [4] = "piercing",
     [5] = "bludgeoning", [6] = "piercing", [7] = "piercing", [8] = "bludgeoning" }
 function BG5E.rules.damageType(code) return DAMAGE_TYPE[code or 0] or "bludgeoning" end
+
+-- Extra damage of a weapon on a hit (item plan, step 2): the damage effects
+-- the installer found on the weapon, its missile and its launcher, kept at
+-- their BG1 amounts (flaming sword +1 fire, and so on). The 5e way: dice are
+-- doubled on a critical hit, the target's resistance to that type halves it.
+-- Effects with an old saving throw are left out for now (poison and the
+-- like get their own rules later). Returns the total and a description.
+local HIT_TYPE = { [0] = "bludgeoning", [1] = "acid", [2] = "cold", [4] = "lightning", [8] = "fire",
+    [16] = "piercing", [32] = "poison", [64] = "force", [128] = "piercing", [256] = "slashing",
+    [512] = "fire", [1024] = "cold" }
+function BG5E.rules.onHitDamage(names, target, critical)
+    local total, parts = 0, {}
+    if type(BG5E.itemHitData) ~= "table" then return 0, "" end
+    for _, name in ipairs(names or {}) do
+        for _, hit in ipairs(BG5E.itemHitData[name] or {}) do
+            local kind = HIT_TYPE[hit.dmg]
+            local chance = math.min(100, hit.high - hit.low + 1)
+            if kind and hit.save == 0 and (chance >= 100 or math.random(1, 100) <= chance) then
+                local amount = hit.fixed
+                for _ = 1, hit.count * (critical and 2 or 1) do
+                    if hit.sides > 0 then amount = amount + math.random(1, hit.sides) end
+                end
+                local resisted = false
+                if amount > 0 and target then amount, resisted = BG5E.rules.resistDamage(target, amount, kind, false) end
+                if amount > 0 then
+                    total = total + amount
+                    table.insert(parts, string.format("%d %s%s", amount, kind, resisted and " (halved)" or ""))
+                end
+            end
+        end
+    end
+    return total, table.concat(parts, " + ")
+end
 
 -- Damage after the target's resistances from worn items: half, rounded down.
 -- Returns the damage and whether a resistance applied.

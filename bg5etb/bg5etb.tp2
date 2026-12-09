@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.51~
+VERSION ~0.0.52~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -107,6 +107,29 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
       SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%)
 ~
     END
+    // Extra damage a weapon or missile deals on a hit: damage effects
+    // (opcode 12) among the effects of its first ability.
+    PATCH_IF (bg5e_ab_cnt2 > 0 AND bg5e_ab_off2 + 0x38 <= SOURCE_SIZE) BEGIN
+      READ_SHORT (bg5e_ab_off2 + 0x1e) bg5e_afx_cnt
+      READ_SHORT (bg5e_ab_off2 + 0x20) bg5e_afx_idx
+      FOR (bg5e_i = 0; bg5e_i < bg5e_afx_cnt; ++bg5e_i) BEGIN
+        SET bg5e_o = bg5e_fx_off + (bg5e_afx_idx + bg5e_i) * 0x30
+        PATCH_IF (bg5e_o + 0x30 <= SOURCE_SIZE) BEGIN
+          READ_SHORT bg5e_o bg5e_opcode
+          PATCH_IF (bg5e_opcode = 12) BEGIN
+            READ_SLONG (bg5e_o + 0x04) bg5e_p1
+            READ_SHORT (bg5e_o + 0x0a) bg5e_dmg
+            READ_BYTE  (bg5e_o + 0x12) bg5e_pr1
+            READ_BYTE  (bg5e_o + 0x13) bg5e_pr2
+            READ_LONG  (bg5e_o + 0x1c) bg5e_dn
+            READ_LONG  (bg5e_o + 0x20) bg5e_ds
+            READ_LONG  (bg5e_o + 0x24) bg5e_sv
+            SPRINT bg5e_items ~%bg5e_items%BG5E.itemHit("%SOURCE_RES%", %bg5e_dmg%, %bg5e_p1%, %bg5e_dn%, %bg5e_ds%, %bg5e_pr1%, %bg5e_pr2%, %bg5e_sv%)
+~
+          END
+        END
+      END
+    END
     PATCH_IF (bg5e_sd != 0 OR bg5e_sw != 0 OR bg5e_sp != 0 OR bg5e_sb != 0 OR bg5e_ss != 0 OR bg5e_res != 0) BEGIN
       SPRINT bg5e_items ~%bg5e_items%BG5E.itemFx("%SOURCE_RES%", %bg5e_sd%, %bg5e_sw%, %bg5e_sp%, %bg5e_sb%, %bg5e_ss%, %bg5e_res%)
 ~
@@ -122,6 +145,15 @@ BG5E.itemFxData = {}
 function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype)
     BG5E.itemData[string.upper(name)] = { type = itemType, ench = ench, base = base, bonus = bonus,
         prof = prof or 0, twoHanded = (math.floor((flags or 0) / 2) % 2) == 1, dtype = dtype or 0 }
+end
+-- Extra damage on a hit: engine damage type (high word of the damage
+-- effect), fixed amount, dice, chance bounds, old saving throw type.
+BG5E.itemHitData = {}
+function BG5E.itemHit(name, dmg, fixed, count, sides, high, low, save)
+    name = string.upper(name)
+    BG5E.itemHitData[name] = BG5E.itemHitData[name] or {}
+    table.insert(BG5E.itemHitData[name], { dmg = dmg, fixed = fixed, count = count, sides = sides,
+        high = high, low = low, save = save })
 end
 -- Worn-item effects: the five old saving throw changes (death, wands,
 -- polymorph, breath, spells; positive = better) and a bit set of resistances.
