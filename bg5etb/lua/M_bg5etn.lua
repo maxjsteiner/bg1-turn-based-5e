@@ -605,6 +605,25 @@ local function convertMonster(entry, sprite)
     local block = monsterOf(sprite)
     if not block then return end
     entry.block = block.srd
+    local reward = BG5E.rules.challenge and BG5E.rules.challenge[block.srd]
+    if reward and BG5E.rules.useMonsterXp and not entry.xpSet then
+        -- The engine hands out the creature's experience value on death;
+        -- make it the 5e value on the party's scale. Field name ASSUMED.
+        entry.xpSet = true
+        local want = math.floor(reward.xp / BG5E.rules.xpFactor + 0.5)
+        local before, tried = statOf(sprite, 43, -1), {}
+        for _, field in ipairs({ "m_xpValue", "m_XPValue", "m_nXPValue", "m_xp" }) do
+            local okF = pcall(function()
+                local old = sprite.m_baseStats[field]
+                if type(old) ~= "number" then error("no field") end
+                sprite.m_baseStats[field] = want
+            end)
+            table.insert(tried, field .. "=" .. tostring(okF))
+            if okF then break end
+        end
+        table.insert(BG5E.turn._log, string.format("XP: %s is CR %s, 5e XP %d, engine reward wanted %d; engine value before %s; fields %s",
+            entry.name, tostring(reward.cr), reward.xp, want, tostring(before), table.concat(tried, " ")))
+    end
     if BG5E.rules.useMonsterHp and not convertedHp[entry.id] then
         convertedHp[entry.id] = true
         pcall(function()
@@ -632,7 +651,26 @@ local function resolveAttack(attacker, target)
         if okS and sheet then proficiency = sheet.proficiency end
     end
     local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
-    local attackBonus = proficiency + abilityMod
+    local magic = 0
+    if sideOf(attacker) == "party" and BG5E.rules and BG5E.rules.weapon then
+        -- Party weapons the 5e way: dice by weapon kind, finesse, and a magic
+        -- weapon's bonus on both the attack roll and the damage.
+        local okW, five = pcall(BG5E.rules.weapon, attacker)
+        if okW and five then
+            weapon.count, weapon.dice = five.count, five.dice
+            if five.ranged then weapon.ranged = true end
+            local str, dex = abilityModifier(statOf(attacker, 36, 10)), abilityModifier(statOf(attacker, 40, 10))
+            if five.ranged and not five.finesse then abilityMod = dex
+            elseif five.finesse then abilityMod = math.max(str, dex)
+            else abilityMod = weapon.ranged and dex or str end
+            magic = five.magic
+            weapon.bonus = magic
+            weapon.info = (weapon.info or "") .. "; 5e: " .. five.detail
+        elseif not okW then
+            weapon.info = (weapon.info or "") .. "; 5e weapon lookup failed: " .. tostring(five)
+        end
+    end
+    local attackBonus = proficiency + abilityMod + magic
     if sideOf(attacker) ~= "party" then
         -- A monster the rules table does not know: use whichever is better,
         -- the 5e-style bonus or its own THAC0 translated (THAC0 20 = +2), so

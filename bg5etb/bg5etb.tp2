@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.46~
+VERSION ~0.0.47~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -66,7 +66,7 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
         END
       END
     END
-    PATCH_IF (bg5e_found = 1 OR bg5e_type = 2 OR bg5e_type = 12) BEGIN
+    PATCH_IF (bg5e_found = 1 OR bg5e_type = 2 OR bg5e_type = 12 OR bg5e_ench > 0 OR bg5e_type = 5 OR bg5e_type = 14 OR bg5e_type = 31 OR (bg5e_type >= 15 AND bg5e_type <= 30) OR bg5e_type = 44 OR bg5e_type = 57 OR bg5e_type = 69) BEGIN
       SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%)
 ~
     END

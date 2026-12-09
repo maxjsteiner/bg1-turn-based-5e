@@ -19,6 +19,8 @@ BG5E.rules.useMonsterTable = true
 -- Lower a known monster's current hit points to the 5e value when a fight
 -- starts (never raises them). Experimental.
 BG5E.rules.useMonsterHp = true
+-- Give known monsters their 5e experience value. Experimental.
+BG5E.rules.useMonsterXp = true
 
 -- ac, hp, speed (ft), attack bonus, damage dice count/size/bonus, ranged
 local function M(srd, ac, hp, speed, hit, count, dice, bonus, extra)
@@ -87,6 +89,59 @@ BG5E.rules.abilityOrder = { "str", "dex", "con", "int", "wis", "cha" }
 -- class for now.
 -- 5e class: name, saving throw proficiencies, Extra Attack at level 5,
 -- spellcasting ability.
+-- Challenge rating and experience points of the SRD stat blocks used above
+-- (same source and licence as the table).
+BG5E.rules.challenge = {
+    ["Bandit"] = { cr = 0.125, xp = 25 },
+    ["Black Bear"] = { cr = 0.5, xp = 100 },
+    ["Brown Bear"] = { cr = 1, xp = 200 },
+    ["Bugbear Warrior"] = { cr = 1, xp = 200 },
+    ["Dire Wolf"] = { cr = 1, xp = 200 },
+    ["Ghast"] = { cr = 2, xp = 450 },
+    ["Ghoul"] = { cr = 1, xp = 200 },
+    ["Giant Spider"] = { cr = 1, xp = 200 },
+    ["Giant Wolf Spider"] = { cr = 0.25, xp = 50 },
+    ["Gnoll Warrior"] = { cr = 0.5, xp = 100 },
+    ["Goblin Minion"] = { cr = 0.125, xp = 25 },
+    ["Goblin Warrior"] = { cr = 0.25, xp = 50 },
+    ["Hobgoblin Captain"] = { cr = 3, xp = 700 },
+    ["Hobgoblin Warrior"] = { cr = 0.5, xp = 100 },
+    ["Jackal"] = { cr = 0, xp = 10 },
+    ["Kobold Warrior"] = { cr = 0.125, xp = 25 },
+    ["Mastiff"] = { cr = 0.125, xp = 25 },
+    ["Ogre"] = { cr = 2, xp = 450 },
+    ["Oni"] = { cr = 7, xp = 2900 },
+    ["Polar Bear"] = { cr = 2, xp = 450 },
+    ["Skeleton"] = { cr = 0.25, xp = 50 },
+    ["Winter Wolf"] = { cr = 3, xp = 700 },
+    ["Wolf"] = { cr = 0.25, xp = 50 },
+    ["Worg"] = { cr = 0.5, xp = 100 },
+    ["Zombie"] = { cr = 0.25, xp = 50 },
+}
+
+-- Experience: the party keeps its engine experience points, read on the 5e
+-- scale as engine XP x xpFactor (0.2 puts Baldur's Gate's cap of 161,000 at
+-- 5e level 8; a tuning value, Max's call). A monster's reward is its 5e XP
+-- divided by the same factor, so a kill is worth its 5e value on that scale.
+BG5E.rules.xpFactor = 0.2
+BG5E.rules.levelFromXp = true
+local XP_LEVELS = { 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
+    85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000 }
+function BG5E.rules.levelForXp(xp5e)
+    local level = 1
+    for index, need in ipairs(XP_LEVELS) do
+        if xp5e >= need then level = index end
+    end
+    return level
+end
+function BG5E.rules.xpForNextLevel(level)
+    return XP_LEVELS[level + 1]
+end
+
+-- Hit dice per class (SRD 5.2.1).
+local HIT_DIE = { Wizard = 6, Sorcerer = 6, Rogue = 8, Bard = 8, Cleric = 8, Druid = 8,
+    Monk = 8, Fighter = 10, Paladin = 10, Ranger = 10 }
+
 local FIVE = {
     Wizard   = { saves = { "int", "wis" }, casting = "int" },
     Fighter  = { saves = { "str", "con" }, extra = true },
@@ -216,6 +271,69 @@ function BG5E.rules.armorClass(sprite, dexMod)
     return total, table.concat(parts, ", ")
 end
 
+-- Weapons the 5e way, by the engine's item category: damage dice and whether
+-- the weapon is finesse (better of Strength and Dexterity). Categories that
+-- cover several 5e weapons use the commonest one (bows = longbow, large
+-- swords = longsword); a first pass. Ammunition takes its launcher's dice.
+local WEAPON_5E = {
+    [16] = { "dagger", 1, 4, finesse = true },
+    [17] = { "mace", 1, 6 },
+    [18] = { "sling", 1, 4, ranged = true },
+    [19] = { "shortsword", 1, 6, finesse = true },
+    [20] = { "longsword", 1, 8 },
+    [21] = { "warhammer", 1, 8 },
+    [22] = { "morningstar", 1, 8 },
+    [23] = { "flail", 1, 8 },
+    [24] = { "dart", 1, 4, finesse = true, ranged = true },
+    [25] = { "battleaxe", 1, 8 },
+    [26] = { "quarterstaff", 1, 6 },
+    [27] = { "light crossbow", 1, 8, ranged = true },
+    [15] = { "longbow", 1, 8, ranged = true },
+    [29] = { "spear", 1, 6 },
+    [30] = { "halberd", 1, 10 },
+    [44] = { "club", 1, 4 },
+    [57] = { "greatsword", 2, 6 },
+    [69] = { "longsword", 1, 8 }, -- bastard sword
+}
+local AMMO_TYPES = { [5] = true, [14] = true, [31] = true }
+local LAUNCHER_TYPES = { [15] = true, [18] = true, [27] = true }
+
+local function itemInSlot(sprite, slot)
+    local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
+    if not ok or type(name) ~= "string" or name == "" then return nil end
+    name = string.upper(name)
+    return name, type(BG5E.itemData) == "table" and BG5E.itemData[name] or nil
+end
+
+-- Returns nil if the item data knows nothing about the weapon in hand;
+-- otherwise { name, count, dice, finesse, ranged, magic, detail }.
+function BG5E.rules.weapon(sprite)
+    local okS, slot = pcall(function() return sprite.m_equipment.m_selectedWeapon end)
+    if not okS then return nil end
+    local name, data = itemInSlot(sprite, slot)
+    if not data then return nil end
+    local magic = math.max(0, math.min(3, data.ench or 0))
+    local kind, source = WEAPON_5E[data.type], name
+    if AMMO_TYPES[data.type] then
+        -- The slot in use is the ammunition; the launcher is a weapon slot.
+        for launcherSlot = 35, 38 do
+            local launcherName, launcher = itemInSlot(sprite, launcherSlot)
+            if launcher and LAUNCHER_TYPES[launcher.type] then
+                kind = WEAPON_5E[launcher.type]
+                -- 5e adds the bonuses of magic ammunition and a magic launcher.
+                magic = math.min(3, magic + math.max(0, launcher.ench or 0))
+                source = launcherName .. " with " .. name
+                break
+            end
+        end
+    end
+    if not kind then return nil end
+    return { name = kind[1], count = kind[2], dice = kind[3], finesse = kind.finesse or false,
+        ranged = kind.ranged or false, magic = magic,
+        detail = string.format("%s (%s, category %d): %dd%d, magic +%d%s", kind[1], source, data.type,
+            kind[2], kind[3], magic, kind.finesse and ", finesse" or "") }
+end
+
 -- Everything the combat code and the character screen need for one creature.
 function BG5E.rules.character(sprite)
     local sheet = { abilities = {}, mods = {}, saves = {}, saveProficient = {} }
@@ -242,6 +360,34 @@ function BG5E.rules.character(sprite)
         if level > sheet.level then sheet.level = level end
     end
     for _, id in ipairs(LEVEL_STATS) do table.insert(sheet.rawLevels, tostring(stat(sprite, id, "?"))) end
+    -- 5e character level from experience; a multiclass character's levels are
+    -- shared out evenly, the first class taking what is left over.
+    sheet.engineXp = stat(sprite, 44, 0)
+    sheet.xp = math.floor(sheet.engineXp * BG5E.rules.xpFactor)
+    if BG5E.rules.levelFromXp and #names > 0 and sheet.engineXp > 0 then
+        sheet.level = BG5E.rules.levelForXp(sheet.xp)
+        local each, rest = math.floor(sheet.level / #names), sheet.level % #names
+        local kept = {}
+        for index, class in ipairs(sheet.classes) do
+            class.level = each + (index == 1 and rest or 0)
+            if class.level > 0 then table.insert(kept, class) end
+        end
+        sheet.classes = kept
+    end
+    sheet.nextXp = BG5E.rules.xpForNextLevel(sheet.level)
+    -- 5e hit points: the first level's hit die in full, the average for each
+    -- further level, Constitution modifier per level (filled in below).
+    sheet.hitDice = {}
+    local hpDice, firstDone = 0, false
+    for _, class in ipairs(sheet.classes) do
+        local die = HIT_DIE[class.name] or 8
+        for _ = 1, class.level do
+            if not firstDone then hpDice, firstDone = die, true
+            else hpDice = hpDice + die / 2 + 1 end
+        end
+        table.insert(sheet.hitDice, class.level .. "d" .. die)
+    end
+    sheet.hpDice = hpDice
     if #names == 0 then sheet.level = math.max(1, stat(sprite, 34, 1)) end
     local parts = {}
     for _, class in ipairs(sheet.classes) do table.insert(parts, class.name .. " " .. class.level) end
@@ -265,6 +411,7 @@ function BG5E.rules.character(sprite)
     sheet.armorDetail = "engine value turned around"
     local okA, ac, detail = pcall(BG5E.rules.armorClass, sprite, sheet.mods.dex)
     if okA and ac then sheet.armorClass, sheet.armorDetail = ac, detail end
+    sheet.maxHp5e = math.max(1, sheet.hpDice + sheet.level * sheet.mods.con)
     sheet.maxHp = stat(sprite, 1, 0)
     local okH, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
     sheet.hp = okH and hp or 0
@@ -300,6 +447,8 @@ function BG5E.rules.describe(sprite, name)
     return {
         string.format("%s: %s (class id %d, engine level stats %s), character level %d, proficiency bonus +%d, AC %d (%s), hit points %d/%d, initiative %+d",
             name or "?", s.class, s.classId, table.concat(s.rawLevels, "/"), s.level, s.proficiency, s.armorClass, s.armorDetail, s.hp, s.maxHp, s.initiative),
+        string.format("  5e experience %d (engine %d x %s), next level at %s; 5e hit point maximum %d (%s, Con %+d per level; not applied yet)",
+            s.xp, s.engineXp, tostring(BG5E.rules.xpFactor), tostring(s.nextXp or "-"), s.maxHp5e, table.concat(s.hitDice, " + "), s.mods.con),
         "  " .. table.concat(abilities, ", "),
         "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
         string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",
