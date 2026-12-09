@@ -342,14 +342,6 @@ local SCRIPT = {
             state.movedFeet, state.speedFeet or T.speedFeet, tostring(state.outOfMovement),
             math.abs(me.m_pos.x - ctx.px) + math.abs(me.m_pos.y - ctx.py),
             ctx.id1, actionId(me), ctx.seq1, sequence(me)))
-        -- 6. End the turn: the test effect should lose exactly one round.
-        ctx.before = try("read effect", function() return testEffectTicksLeft(me) end)
-        T.next()
-        return 300
-    end,
-    function()
-        local after = try("read effect", function() return testEffectTicksLeft(ctx.me) end)
-        out(string.format("TEST round tick at end of turn: %s -> %s ticks (want a drop of 90)", tostring(ctx.before), tostring(after)))
         -- 6b. Knock one waiting party member to 0 hit points, so the turns
         -- that follow show its death saving throw (forced to a failure).
         try("knock down", function()
@@ -363,6 +355,14 @@ local SCRIPT = {
                 end
             end
         end)
+        -- 6. End the turn: the test effect should lose exactly one round.
+        ctx.before = try("read effect", function() return testEffectTicksLeft(me) end)
+        T.next()
+        return 300
+    end,
+    function()
+        local after = try("read effect", function() return testEffectTicksLeft(ctx.me) end)
+        out(string.format("TEST round tick at end of turn: %s -> %s ticks (want a drop of 90)", tostring(ctx.before), tostring(after)))
         ctx.turns = 0
         return 0
     end,
