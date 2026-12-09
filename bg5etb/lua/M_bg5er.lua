@@ -568,7 +568,7 @@ function BG5E.rules.onHitDamage(names, target, critical)
             if special.stun and (not special.chance or math.random(1, 100) <= special.chance) then
                 local passed, sum = save("con", special.dc)
                 if passed then
-                    table.insert(parts, string.format("stun resisted (Con save %d vs DC %d)", sum, special.dc))
+                    table.insert(parts, string.format("stun resisted (Con save %d vs DC %d made)", sum, special.dc))
                 else
                     conditions = conditions or {}
                     conditions.stun, conditions.dc = special.stun, special.dc
@@ -618,7 +618,7 @@ function BG5E.rules.onHitText(names)
                 special.dice[1], special.dice[2], special.dc))
         end
         for _, rule in ipairs(VS_TYPE[name] or {}) do
-            table.insert(parts, string.format("%+d to hit and damage against %s", rule[3], rule[4]))
+            table.insert(parts, string.format("%d more to hit and damage against %s", rule[3], rule[4]))
         end
     end
     return table.concat(parts, " + ")

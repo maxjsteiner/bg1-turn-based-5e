@@ -798,6 +798,7 @@ local function resolveAttack(attacker, target)
         if typeText ~= "" then extraNote = ", " .. typeText .. extraNote end
     end
 
+    local rolledDamage = damage -- what the hit dealt, before the 1 hit point kept for an unconscious character
     local dropped = false
     if BG5E.turn.deathSaves and sideOf(target) == "party" and targetEntry then
         local okNow, hpNow = pcall(function() return target.m_baseStats.m_hitPoints end)
@@ -825,7 +826,7 @@ local function resolveAttack(attacker, target)
     if dropped then knockDown(target, "hit by " .. nameOf(attacker)) end
     local okHp, hpBefore = pcall(function() return target.m_baseStats.m_hitPoints end)
     note(string.format("%s: %s for %d (%dd%d%+d%s); target now has %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
-        damage, diceCount, weapon.dice, weapon.bonus + abilityMod,
+        rolledDamage, diceCount, weapon.dice, weapon.bonus + abilityMod + typeBonus,
         (resisted and (", halved by resistance to " .. (weapon.damageType or "bludgeoning")) or "") .. extraNote, tostring(okHp and hpBefore)))
     return true
 end
