@@ -56,6 +56,76 @@ function BG5E_Ground_AreaFrame() return area.frame end
 function BG5E_Ground_RingOpacity() return G.ringOpacity end
 function BG5E_Ground_AreaOpacity() return G.areaOpacity end
 
+-- ---------------------------------------------------------------------------
+-- Spell area preview (Max, 2026-12-08): a two-click sequence. The first click
+-- picks the spell; while the game then waits for a target, the spell's area
+-- follows the cursor, shaded in the colour of its school. The second click
+-- casts as usual.
+--
+-- The spell being targeted is read from the game's targeting state: m_nState
+-- is not 0 while a target is being chosen, and m_iconResRef holds the icon of
+-- the ability (spell name plus one letter). Both field names are assumptions
+-- until seen working; G.probe records what was read.
+-- ---------------------------------------------------------------------------
+G.previewEnabled = true
+G.unitsPerFoot = 16 -- area radius units per foot (assumed equal to map pixels)
+G.probe = {}
+
+local function targetedSpell()
+    local game = EngineGlobals.g_pBaldurChitin.m_pObjectGame
+    local probe = G.probe
+    local okS, state = pcall(function() return game.m_nState end)
+    probe.state = okS and state or ("unreadable: " .. tostring(state))
+    if not okS or state == 0 then return nil end
+    local icon = nil
+    for _, field in ipairs({ "m_iconResRef", "m_iconRes", "m_cIconResRef" }) do
+        local okI, value = pcall(function() return game[field]:get() end)
+        if okI and type(value) == "string" and value ~= "" then icon, probe.iconField = value, field break end
+    end
+    probe.icon = icon
+    if not icon or type(BG5E.spellData) ~= "table" then return nil end
+    local name = string.upper(icon)
+    local data = BG5E.spellData[name] or BG5E.spellData[string.sub(name, 1, -2)]
+    probe.spell = data and (BG5E.spellData[name] and name or string.sub(name, 1, -2)) or nil
+    return data
+end
+
+-- The map point under the mouse cursor (the inverse of EEex_Menu_TranslateXYFromGame).
+local function mouseOnMap()
+    local game = EEex_EngineGlobal_CBaldurChitin.m_pObjectGame
+    local infinity = game.m_gameAreas:get(game.m_visibleArea).m_cInfinity
+    local viewPort = infinity.rViewPort
+    local mouseX, mouseY = EEex_Menu_GetMousePos()
+    local uiX, uiY = EEex_Menu_ScaleXY(mouseX, mouseY)
+    local screenWidth, screenHeight = Infinity_GetScreenSize()
+    local x = uiX / screenWidth * viewPort.right + (infinity.nNewX - viewPort.left)
+    local y = uiY / screenHeight * viewPort.bottom + (infinity.nNewY - viewPort.top)
+    return math.floor(x + 0.5), math.floor(y + 0.5)
+end
+G._mouseOnMap = mouseOnMap
+
+local function previewTick(inWorld)
+    if not G.previewEnabled or not inWorld then
+        if area.preview then area.on, area.preview = false, false end
+        return
+    end
+    local ok, data = pcall(targetedSpell)
+    if not ok then G.probe.error = tostring(data) data = nil end
+    if data and data.radius and data.radius > 0 then
+        local okM, x, y = pcall(mouseOnMap)
+        if okM then
+            area.x, area.y = x, y
+            area.feet = data.radius / G.unitsPerFoot
+            area.frame = G.schoolFrame[data.school] or 6
+            area.untilTick = Infinity_GetClockTicks() + 500
+            area.on, area.preview = true, true
+            return
+        end
+        G.probe.error = tostring(x)
+    end
+    if area.preview then area.on, area.preview = false, false end
+end
+
 -- Called every frame from the turn tick.
 function BG5E_Ground_Tick()
     if not G.enabled then
@@ -87,6 +157,8 @@ function BG5E_Ground_Tick()
         end
     end
     ring.on = showRing
+
+    previewTick(inWorld)
 
     -- Spell area.
     if area.on then

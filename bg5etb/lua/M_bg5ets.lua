@@ -371,6 +371,22 @@ local SCRIPT = {
         local tx, ty = me.m_pos.x + 1200, me.m_pos.y
         if ctx.walkTo then tx, ty = ctx.walkTo.x, ctx.walkTo.y end
         out(string.format("Walk order: from %d,%d to %d,%d", me.m_pos.x, me.m_pos.y, tx, ty))
+        try("spell data", function()
+            local count = 0
+            for _ in pairs(BG5E.spellData or {}) do count = count + 1 end
+            local function show(name)
+                local d = BG5E.spellData and BG5E.spellData[name]
+                return name .. "=" .. (d and string.format("school %d target %d range %d radius %d flags %d cone %d",
+                    d.school, d.target, d.range, d.radius, d.aflags, d.cone) or "missing")
+            end
+            out(string.format("SPELLS: %d spells; %s; %s; %s; %s; %s", count, show("SPWI304"), show("SPWI205"),
+                show("SPWI112"), show("SPPR101"), show("SPWI116")))
+            local okM, mx, my = pcall(BG5E.ground._mouseOnMap)
+            local p = BG5E.ground.probe
+            out(string.format("PREVIEW probe: targeting state %s, icon field %s, icon %s, spell %s, error %s; mouse on map %s,%s (acting creature at %d,%d)",
+                tostring(p.state), tostring(p.iconField), tostring(p.icon), tostring(p.spell), tostring(p.error),
+                tostring(mx), tostring(my), me.m_pos.x, me.m_pos.y))
+        end)
         try("ground markers", function()
             local g, ring = BG5E.ground, BG5E.ground._ring
             -- A spell area for show: evocation, 20 ft radius, on the walker.
