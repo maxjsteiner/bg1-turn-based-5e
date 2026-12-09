@@ -374,6 +374,11 @@ local SCRIPT = {
             return 100, true
         end
         local sprite = acting()
+        if ctx.downSince and not ctx.downReported and sprite and sprite.m_id ~= ctx.downId then
+            ctx.downReported = true
+            out(string.format("TEST downed turn: ended by itself after %.1f s (want about 1.2)",
+                (Infinity_GetClockTicks() - ctx.downSince) / 1000))
+        end
         if not state.active or not sprite or sprite.m_id == ctx.me.m_id or ctx.turns >= #state.order then
             return 0
         end
@@ -381,6 +386,22 @@ local SCRIPT = {
         if T._sideOf(sprite) == "hostile" then
             watchBegin(sprite)
             return 100, true
+        end
+        if ctx.downId and sprite.m_id == ctx.downId then
+            -- A downed character's turn must end by itself.
+            if not ctx.downSince then
+                ctx.downSince = Infinity_GetClockTicks()
+                ctx.turns = ctx.turns - 1
+                return 100, true
+            end
+            local took = Infinity_GetClockTicks() - ctx.downSince
+            if took < 4000 then
+                ctx.turns = ctx.turns - 1
+                return 100, true
+            end
+            out("TEST downed turn: did NOT end by itself within 4 s; the test ends it")
+            T.next()
+            return 300, true
         end
         out("PARTY TURN skipped by the test: " .. T._nameOf(sprite))
         T.next()
@@ -401,7 +422,76 @@ local SCRIPT = {
                 end
             end
         end)
-        T.stop()
+        -- 8. Healing brings the downed character back.
+        try("heal", function()
+            if ctx.downId then
+                EEex_GameObject_Get(ctx.downId).m_baseStats.m_hitPoints = 6
+            end
+        end)
+        return 1500
+    end,
+    function()
+        try("revive", function()
+            local sprite = EEex_GameObject_Get(ctx.downId)
+            for _, entry in ipairs(T._state.order) do
+                if entry.id == ctx.downId then
+                    out(string.format("TEST revive after healing to 6: down=%s (want false), hit points %s, animation sequence now %s",
+                        tostring(entry.down), tostring(sprite.m_baseStats.m_hitPoints), tostring(sprite.m_nSequence)))
+                end
+            end
+            -- 9. Damage from the engine itself (not our attack rolls) must
+            -- knock down, not kill: 500 points straight from opcode 12.
+            ctx.hpBeforeEngine = sprite.m_baseStats.m_hitPoints
+            EEex_GameObject_ApplyEffect(sprite, {
+                ["effectID"] = 12, ["effectAmount"] = 500, ["dwFlags"] = 0,
+                ["targetType"] = 2, ["durationType"] = 1,
+                ["sourceID"] = sprite.m_id, ["sourceTarget"] = sprite.m_id,
+            })
+        end)
+        return 1500
+    end,
+    function()
+        try("engine damage", function()
+            local sprite = EEex_GameObject_Get(ctx.downId)
+            for _, entry in ipairs(T._state.order) do
+                if entry.id == ctx.downId then
+                    out(string.format("TEST engine damage of 500: dead=%s (want false), down=%s (want true), hit points %s -> %s (want 1)",
+                        tostring(T._isDead(sprite)), tostring(entry.down), tostring(ctx.hpBeforeEngine),
+                        tostring(sprite.m_baseStats.m_hitPoints)))
+                end
+            end
+            -- 10. Three failed death saves: dead.
+            T._fail(sprite, 3, "self-test")
+        end)
+        return 3500
+    end,
+    function()
+        try("death", function()
+            local sprite = EEex_GameObject_Get(ctx.downId)
+            out(string.format("TEST three failures: dead=%s (want true)", tostring(sprite == nil or T._isDead(sprite))))
+            -- 11. With every hostile dead the mode must end at the next turn change.
+            local killed = 0
+            for _, entry in ipairs(T._state.order) do
+                local other = EEex_GameObject_Get(entry.id)
+                if other and T._sideOf(other) == "hostile" and not T._isDead(other) then
+                    T._kill(other)
+                    killed = killed + 1
+                end
+            end
+            ctx.killed = killed
+        end)
+        return 1500
+    end,
+    function()
+        try("auto end", function()
+            T.next()
+            out(string.format("TEST automatic end: killed %s hostiles; turn mode active after the next turn change: %s (want false)",
+                tostring(ctx.killed), tostring(T._state.active)))
+        end)
+        return 300
+    end,
+    function()
+        if T._state.active then T.stop() end
         out("Self-test finished.")
         return "abort"
     end,

@@ -464,15 +464,36 @@ local function addDeathFailures(sprite, entry, count, why)
     if entry.fails >= 3 then
         entry.down, entry.dead = false, true
         note(string.format("DEAD: %s has died.", nameOf(sprite)))
-        pcall(EEex_GameObject_ApplyEffect, sprite, {
-            ["effectID"]     = 13, -- kill target
-            ["dwFlags"]      = 4,  -- normal death
-            ["targetType"]   = 2,
-            ["durationType"] = 1,
-            ["sourceID"]     = sprite.m_id,
-            ["sourceTarget"] = sprite.m_id,
-        })
+        -- The kill follows once the last hit point floor pulse has run out.
+        entry.killAt = Infinity_GetClockTicks() + 2300
     end
+end
+
+local function killNow(sprite)
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 13, -- kill target
+        ["dwFlags"]      = 4,  -- normal death
+        ["targetType"]   = 2,
+        ["durationType"] = 1,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+    })
+end
+
+-- Hit point floor of 1 for two seconds (opcode 208), renewed by the pulse, so
+-- that damage dealt by the engine itself (spells, traps) cannot kill a party
+-- member outright during turn mode; it knocks the character down instead.
+local function applyHpFloor(sprite)
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 208,
+        ["effectAmount"] = 1,
+        ["targetType"]   = 1,
+        ["durationType"] = 0,
+        ["duration"]     = 2,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+        ["m_sourceRes"]  = TAG,
+    })
 end
 
 -- The death saving throw at the start of a downed creature's turn.
@@ -500,14 +521,31 @@ local function deathSave(sprite, entry)
     end
 end
 
--- Healing (a spell or potion through the engine) brings a downed creature back.
-local function checkRevived()
+-- Runs with the pulse for every party member in the fight: keeps the hit
+-- point floor up, knocks down whoever the engine's own damage brought to the
+-- floor, brings back whoever was healed, and carries out a pending death.
+local function healthTick()
+    if not BG5E.turn.deathSaves then return end
+    local clock = Infinity_GetClockTicks()
     for _, entry in ipairs(state.order or {}) do
-        if entry.down then
-            local sprite = EEex_GameObject_Get(entry.id)
-            if sprite and EEex_GameObject_IsSprite(sprite) then
+        local sprite = EEex_GameObject_Get(entry.id)
+        if sprite and EEex_GameObject_IsSprite(sprite) and sideOf(sprite) == "party" and not isDead(sprite) then
+            if entry.dead then
+                if entry.killAt and clock >= entry.killAt then
+                    entry.killAt = nil
+                    killNow(sprite)
+                end
+            else
+                applyHpFloor(sprite)
                 local ok, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
-                if ok and hp > 1 then getUp(sprite, entry, "healed to " .. hp .. " hit points") end
+                if ok then
+                    if entry.down and hp > 1 then
+                        getUp(sprite, entry, "healed to " .. hp .. " hit points")
+                    elseif not entry.down and entry.lastHp and entry.lastHp > 1 and hp <= 1 then
+                        knockDown(sprite, "damage from the engine")
+                    end
+                    entry.lastHp = hp
+                end
             end
         end
     end
@@ -519,6 +557,23 @@ local function monsterOf(sprite)
     if sideOf(sprite) == "party" then return nil end
     local ok, entry = pcall(BG5E.rules.monsterFor, nameOf(sprite))
     return ok and entry or nil
+end
+
+-- Known monsters: lower current hit points to the 5e value, once per creature.
+local function convertMonster(entry, sprite)
+    local block = monsterOf(sprite)
+    if not block then return end
+    entry.block = block.srd
+    if BG5E.rules.useMonsterHp and not convertedHp[entry.id] then
+        convertedHp[entry.id] = true
+        pcall(function()
+            local hp = sprite.m_baseStats.m_hitPoints
+            if hp > block.hp then sprite.m_baseStats.m_hitPoints = block.hp end
+            table.insert(BG5E.turn._log, string.format("RULES: %s uses the %s stat block (AC %d, +%d, %dd%d%+d, speed %d ft); hit points %d -> %d%s",
+                entry.name, block.srd, block.ac, block.hit, block.count, block.dice, block.bonus,
+                block.speed, hp, sprite.m_baseStats.m_hitPoints, block.note and (" (" .. block.note .. ")") or ""))
+        end)
+    end
 end
 
 local function speedOf(sprite)
@@ -830,6 +885,11 @@ function BG5E.turn.start(anchorSprite)
         end
 
         add(anchor)
+        -- The whole party takes part, wherever its members stand.
+        for i = 0, 5 do
+            local okM, member = pcall(EEex_Sprite_GetInPortrait, i)
+            if okM and member then add(member) end
+        end
         for _, other in ipairs(EEex_Sprite_GetAllOfTypeStringInRange(anchor, "[ANYONE]", RANGE, false, false)) do
             -- Bystanders (neutral allegiance) take no turns.
             if EEex_GameObject_IsSprite(other) and sideOf(other) ~= "neutral" then add(other) end
@@ -849,23 +909,9 @@ function BG5E.turn.start(anchorSprite)
         for _, entry in ipairs(order) do state.ids[entry.id] = true end
         state.lastGameTime = gameTime()
         state.order = order
-        -- Known monsters: lower current hit points to the 5e value, once.
         for _, entry in ipairs(order) do
             local sprite = EEex_GameObject_Get(entry.id)
-            local block = sprite and monsterOf(sprite)
-            if block then
-                entry.block = block.srd
-                if BG5E.rules.useMonsterHp and not convertedHp[entry.id] then
-                    convertedHp[entry.id] = true
-                    pcall(function()
-                        local hp = sprite.m_baseStats.m_hitPoints
-                        if hp > block.hp then sprite.m_baseStats.m_hitPoints = block.hp end
-                        table.insert(BG5E.turn._log, string.format("RULES: %s uses the %s stat block (AC %d, +%d, %dd%d%+d, speed %d ft); hit points %d -> %d%s",
-                            entry.name, block.srd, block.ac, block.hit, block.count, block.dice, block.bonus,
-                            block.speed, hp, sprite.m_baseStats.m_hitPoints, block.note and (" (" .. block.note .. ")") or ""))
-                    end)
-                end
-            end
+            if sprite then convertMonster(entry, sprite) end
         end
         local okV, before = pcall(EEex_Sprite_GetStat, anchor, 147)
         state.visionBefore = okV and before or "?"
@@ -1013,6 +1059,44 @@ local function autoStartTick()
     BG5E.turn.start(member)
 end
 
+-- Hostiles that come into a party member's sight during the fight join the
+-- end of the turn order with their own initiative roll.
+local joinCheckAt = 0
+local function joinTick()
+    local clock = Infinity_GetClockTicks()
+    if clock < joinCheckAt then return end
+    joinCheckAt = clock + 1000
+    for _, entry in ipairs(state.order) do
+        if entry.side == "party" then
+            local member = EEex_GameObject_Get(entry.id)
+            if member and EEex_GameObject_IsSprite(member) and not isDead(member) then
+                local okL, list = pcall(EEex_Sprite_GetAllOfTypeStringInRange, member, "[ANYONE]",
+                    BG5E.turn.sightPixels, true, false)
+                for _, other in ipairs(okL and list or {}) do
+                    if EEex_GameObject_IsSprite(other) and not state.ids[other.m_id]
+                        and not isDead(other) and sideOf(other) == "hostile" then
+                        local new = {
+                            id   = other.m_id,
+                            name = nameOf(other),
+                            side = "hostile",
+                            roll = math.random(1, 20) + dexModifier(other),
+                            held = true,
+                        }
+                        state.ids[other.m_id] = true
+                        table.insert(state.order, new)
+                        clearAllActions(other)
+                        convertMonster(new, other)
+                        applyVision(other)
+                        state.lastPulse = 0
+                        note(string.format("JOINS: %s comes into %s's sight and joins the fight (initiative %d).",
+                            new.name, entry.name, new.roll))
+                    end
+                end
+            end
+        end
+    end
+end
+
 livingHostiles = function()
     local count = 0
     for _, entry in ipairs(state.order or {}) do
@@ -1155,7 +1239,7 @@ function BG5E_Turn_Tick()
                         if own and EEex_GameObject_IsSprite(own) and not isDead(own) then applyUnconscious(own) end
                     end
                 end
-                checkRevived()
+                healthTick()
             end
         end
 
@@ -1175,6 +1259,13 @@ function BG5E_Turn_Tick()
             state.enemyStartAt = nil
             local okEnemy, errEnemy = pcall(startEnemyTurn, sprite)
             if not okEnemy then say("Enemy turn failed: " .. tostring(errEnemy)) end
+        end
+        do
+            local okJ, errJ = pcall(joinTick)
+            if not okJ and not state.joinErr then
+                state.joinErr = true
+                note("JOIN check failed: " .. tostring(errJ))
+            end
         end
         if BG5E.turn.ownCombat and state.mode == "hold" then combatTick(sprite) end
 
@@ -1290,6 +1381,9 @@ end
 BG5E.turn._state = state
 BG5E.turn._cancel = cancelCurrentAction
 BG5E.turn._knock = knockDown
+BG5E.turn._fail = function(sprite, count, why) addDeathFailures(sprite, entryOf(sprite), count, why) end
+BG5E.turn._isDead = isDead
+BG5E.turn._kill = killNow
 BG5E.turn._clear = clearAllActions
 BG5E.turn._order = giveOrder
 BG5E.turn._sideOf = sideOf
