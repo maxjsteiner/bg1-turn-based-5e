@@ -59,7 +59,8 @@ function BG5E.ui.combatText(sprite, shown)
     add("Initiative", string.format("%+d", s.initiative))
     if s.weaponName then
         local name = string.upper(string.sub(s.weaponName, 1, 1)) .. string.sub(s.weaponName, 2)
-        add("Weapon in Hand", name, string.format("Attack %+d\nDamage %s", s.weaponAttack, s.weaponDamage))
+        add("Weapon in Hand", name, string.format("Attack %+d\nDamage %s", s.weaponAttack, s.weaponDamage)
+            .. (s.weaponVersus and ("\n" .. s.weaponVersus) or ""))
     end
     add("Attack Bonus", string.format("melee %+d, ranged %+d", s.meleeAttack, s.rangedAttack),
         "Proficiency plus Strength (melee) or Dexterity (ranged), before the weapon's own bonus")
@@ -80,6 +81,11 @@ function BG5E.ui.combatText(sprite, shown)
         #s.resist > 0 and "Half damage of these types" or nil)
     if type(s.itemNotes) == "table" and #s.itemNotes > 0 then
         add("From Worn Items", "", table.concat(s.itemNotes, "\n"))
+    end
+    if type(s.attuned) == "table" and (#s.attuned > 0 or #s.notAttuned > 0) then
+        add("Attunement", string.format("%d of %d", #s.attuned, BG5E.rules.attunementLimit or 3),
+            (#s.attuned > 0 and table.concat(s.attuned, "\n") or "")
+            .. (#s.notAttuned > 0 and ("\nNOT attuned, no effect until another item is taken off:\n" .. table.concat(s.notAttuned, "\n")) or ""))
     end
     if shown and shown.proficiencies then
         pcall(function() add("Current Script", "", shown.proficiencies.currentScript) end)

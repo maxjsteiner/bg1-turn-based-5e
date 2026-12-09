@@ -205,15 +205,56 @@ end
 --     body armour and no shield is worn
 -- Returns the armour class and a short breakdown, or nil if nothing could be read.
 local WORN_SLOTS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+
+-- Attunement (Max 2026-12-08: use the 5e limit of three). MY RULE for which
+-- BG1 items need it, to be reviewed: every magic item worn in a slot other
+-- than armour, shield and weapon that the mod gives a benefit for (rings,
+-- cloaks, amulets, belts, boots, bracers, helmets with an armour class
+-- bonus, a save bonus, a resistance or one of the listed extras). Weapons,
+-- armour and shields never need it. A character gets the benefit of the
+-- first three such items in slot order; the rest count as not attuned and
+-- give nothing until another one is taken off. There is no screen for
+-- choosing yet.
+BG5E.rules.attunementLimit = 3
+local wornExtraFor -- set further down, once the table exists
+local function needsAttunement(name)
+    name = string.upper(name)
+    local d = type(BG5E.itemData) == "table" and BG5E.itemData[name] or nil
+    if d and (d.type == 2 or d.type == 12 or d.type == 5 or d.type == 14 or d.type == 31
+        or (d.type >= 15 and d.type <= 30)) then return false end
+    if d and (d.bonus > 0 or d.base >= 0) then return true end
+    if type(BG5E.itemFxData) == "table" and BG5E.itemFxData[name] then return true end
+    if wornExtraFor and wornExtraFor(name) then return true end
+    return false
+end
+-- Returns a set of slots whose item is over the limit, the names of the
+-- attuned items and the names of those over the limit.
+function BG5E.rules.attunement(sprite)
+    local over, attuned, left = {}, {}, {}
+    local limit = BG5E.rules.attunementLimit
+    if not limit or limit <= 0 then return over, attuned, left end
+    for _, slot in ipairs(WORN_SLOTS) do
+        local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
+        if ok and type(name) == "string" and name ~= "" and needsAttunement(name) then
+            if #attuned < limit then table.insert(attuned, string.upper(name))
+            else
+                over[slot] = true
+                table.insert(left, string.upper(name))
+            end
+        end
+    end
+    return over, attuned, left
+end
 function BG5E.rules.armorClass(sprite, dexMod)
     if type(BG5E.itemData) ~= "table" then return nil end
     local worn, readAny = {}, false
+    local over = BG5E.rules.attunement(sprite)
     for _, slot in ipairs(WORN_SLOTS) do
         local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
         if ok and type(name) == "string" and name ~= "" then
             readAny = true
             local data = BG5E.itemData[string.upper(name)]
-            if data then table.insert(worn, { slot = slot, name = name, data = data }) end
+            if data and not over[slot] then table.insert(worn, { slot = slot, name = name, data = data }) end
         end
     end
     if not readAny then return nil end
@@ -414,6 +455,7 @@ local WORN_EXTRA = {
     HELM07 = { attack = 1, maxHp = 5 },  -- Helm of Balduran
     BOOT01 = { speed = 2 },              -- The Paws of the Cheetah: double speed (5e Boots of Speed)
 }
+wornExtraFor = function(name) return WORN_EXTRA[name] end
 function BG5E.rules.itemBonuses(sprite)
     local out = { saveAll = 0, saves = { str = 0, dex = 0, con = 0, int = 0, wis = 0, cha = 0 },
         resist = {}, items = {}, attack = 0, ranged = 0, damage = 0, maxHp = 0, speed = 1, timedSources = {} }
@@ -421,8 +463,11 @@ function BG5E.rules.itemBonuses(sprite)
     local slots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
     local okS, weaponSlot = pcall(function() return sprite.m_equipment.m_selectedWeapon end)
     if okS and type(weaponSlot) == "number" and weaponSlot > 9 then table.insert(slots, weaponSlot) end
+    local over, attunedNames, leftNames = BG5E.rules.attunement(sprite)
+    out.attuned, out.notAttuned = attunedNames, leftNames
     for _, slot in ipairs(slots) do
         local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
+        if over[slot] then ok = false end
         local fx = ok and type(name) == "string" and BG5E.itemFxData[string.upper(name)] or nil
         local worn = ok and type(name) == "string" and WORN_EXTRA[string.upper(name)] or nil
         if worn then
@@ -682,7 +727,9 @@ function BG5E.rules.onHitText(names)
                 if hit.fixed ~= 0 then amount = amount .. (amount ~= "" and string.format("%+d", hit.fixed) or tostring(hit.fixed)) end
                 local chance = math.min(100, hit.high - hit.low + 1)
                 table.insert(parts, amount .. " " .. kind .. (chance < 100 and string.format(" (%d%% of hits)", chance) or "")
-                    .. (hit.save ~= 0 and string.format(" (save DC %d)", name == "AROW06" and 15 or BG5E.rules.itemSaveDc) or ""))
+                    .. (hit.save ~= 0 and string.format(" (%s save DC %d %s)",
+                        (kind == "fire" or kind == "cold" or kind == "lightning" or kind == "acid") and "Dexterity" or "Constitution",
+                        name == "AROW06" and 15 or BG5E.rules.itemSaveDc, name == "AROW06" and "for half" or "avoids it") or ""))
             end
         end
     end
@@ -699,11 +746,19 @@ function BG5E.rules.onHitText(names)
             table.insert(parts, string.format("%dd%d against its chosen creature (Con save DC %d for half)",
                 special.dice[1], special.dice[2], special.dc))
         end
-        for _, rule in ipairs(VS_TYPE[name] or {}) do
-            table.insert(parts, string.format("%d more to hit and damage against %s", rule[3], rule[4]))
-        end
     end
     return table.concat(parts, " + ")
+end
+
+-- Bonuses against kinds of creatures, as sentences.
+function BG5E.rules.typeText(names)
+    local parts = {}
+    for _, name in ipairs(names or {}) do
+        for _, rule in ipairs(VS_TYPE[name] or {}) do
+            table.insert(parts, string.format("+%d more to attack and damage rolls against %s", rule[3], rule[4]))
+        end
+    end
+    return table.concat(parts, "; ")
 end
 
 -- Damage after the target's resistances from worn items: half, rounded down.
@@ -798,6 +853,9 @@ function BG5E.rules.character(sprite)
             sheet.saves[key] = sheet.saves[key] + bonuses.saveAll + bonuses.saves[key]
         end
         sheet.itemSaveAll = bonuses.saveAll
+        sheet.attuned, sheet.notAttuned = {}, {}
+        for _, name in ipairs(bonuses.attuned or {}) do table.insert(sheet.attuned, BG5E.rules.itemName(name)) end
+        for _, name in ipairs(bonuses.notAttuned or {}) do table.insert(sheet.notAttuned, BG5E.rules.itemName(name)) end
         sheet.itemAttack, sheet.itemRanged, sheet.itemDamage = bonuses.attack, bonuses.ranged, bonuses.damage
         sheet.itemMaxHp, sheet.itemSpeed = bonuses.maxHp, bonuses.speed
         sheet.itemNotes = bonuses.items
@@ -815,7 +873,7 @@ function BG5E.rules.character(sprite)
         if bonuses.acSet then
             local floor = math.min(18, 20 - bonuses.acSet)
             if floor > sheet.armorClass then
-                sheet.armorClass, sheet.armorDetail = floor, sheet.armorDetail .. ", raised to " .. floor .. " by a lasting effect"
+                sheet.armorClass, sheet.armorDetail = floor, sheet.armorDetail .. "; a lasting effect makes it " .. floor .. " instead"
             end
         end
         local change = (bonuses.acBonus or 0) + (bonuses.haste and 2 or 0) - (bonuses.slow and 2 or 0)
@@ -861,6 +919,8 @@ function BG5E.rules.character(sprite)
             bonus ~= 0 and string.format("%+d", bonus) or "", weapon.damageType or "")
         local okX, extra = pcall(BG5E.rules.onHitText, weapon.hitItems)
         if okX and extra ~= "" then sheet.weaponDamage = sheet.weaponDamage .. " + " .. extra end
+        local okV, versus = pcall(BG5E.rules.typeText, weapon.hitItems)
+        if okV and versus ~= "" then sheet.weaponVersus = versus end
         sheet.weaponMagic = weapon.magic
     end
     sheet.initiative = sheet.mods.dex
@@ -1032,6 +1092,11 @@ function BG5E.rules.itemText(resref)
     end
     local okH, hit = pcall(BG5E.rules.onHitText, { resref })
     if okH and hit ~= "" then table.insert(lines, "On a hit: " .. hit .. ".") end
+    local okT, versus = pcall(BG5E.rules.typeText, { resref })
+    if okT and versus ~= "" then table.insert(lines, versus .. ".") end
+    if needsAttunement(resref) then
+        table.insert(lines, string.format("Requires attunement: only %d such items work for a character at a time.", BG5E.rules.attunementLimit or 3))
+    end
     if #lines == 0 then return nil end
     return lines
 end
