@@ -1,0 +1,27 @@
+menu
+{
+	name "BG5E_Ground_Menu"
+	ignoreesc
+
+	text
+	{
+		name "BG5E_Ground_Area"
+		enabled "BG5E_Ground_AreaOn()"
+		area 0 0 64 48
+		bam "BG5ERNG"
+		frame lua "BG5E_Ground_AreaFrame()"
+		opacity lua "BG5E_Ground_AreaOpacity()"
+		scaleToClip
+	}
+
+	text
+	{
+		name "BG5E_Ground_Ring"
+		enabled "BG5E_Ground_RingOn()"
+		area 0 0 64 48
+		bam "BG5ERNG"
+		frame 0
+		opacity lua "BG5E_Ground_RingOpacity()"
+		scaleToClip
+	}
+}

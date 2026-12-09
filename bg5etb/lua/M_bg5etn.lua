@@ -1153,6 +1153,7 @@ function BG5E_Turn_Tick()
     state.tickSeen = true
     pcall(flushOrders)
     if BG5E_UI_Tick then pcall(BG5E_UI_Tick) end
+    if BG5E_Ground_Tick then pcall(BG5E_Ground_Tick) end
     if BG5E_Auto_Tick then pcall(BG5E_Auto_Tick) end
     if BG5E_SelfTest_Tick then pcall(BG5E_SelfTest_Tick) end
     pcall(autoStartTick)

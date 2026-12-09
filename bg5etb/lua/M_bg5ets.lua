@@ -371,6 +371,14 @@ local SCRIPT = {
         local tx, ty = me.m_pos.x + 1200, me.m_pos.y
         if ctx.walkTo then tx, ty = ctx.walkTo.x, ctx.walkTo.y end
         out(string.format("Walk order: from %d,%d to %d,%d", me.m_pos.x, me.m_pos.y, tx, ty))
+        try("ground markers", function()
+            local g, ring = BG5E.ground, BG5E.ground._ring
+            -- A spell area for show: evocation, 20 ft radius, on the walker.
+            g.showArea(me.m_pos.x, me.m_pos.y, 20, 6, 6)
+            out(string.format("GROUND: menu %s; ring on=%s, %.0f ft left, on screen at %s,%s size %sx%s; last error %s",
+                tostring(g.menuNote), tostring(ring.on), ring.feet or -1, tostring(ring.sx), tostring(ring.sy),
+                tostring(ring.sw), tostring(ring.sh), tostring(g.lastError)))
+        end)
         try("order move", function()
             T._order(me, string.format("MoveToPoint([%d.%d])", tx, ty))
         end)
@@ -383,6 +391,12 @@ local SCRIPT = {
     end,
     function()
         local me, state = ctx.me, T._state
+        try("ground markers 2", function()
+            local g, ring, area = BG5E.ground, BG5E.ground._ring, BG5E.ground._area
+            out(string.format("GROUND after the walk: ring on=%s (want false, movement spent); spell area on=%s frame %s on screen at %s,%s size %sx%s; last error %s",
+                tostring(ring.on), tostring(area.on), tostring(area.frame), tostring(area.sx), tostring(area.sy),
+                tostring(area.sw), tostring(area.sh), tostring(g.lastError)))
+        end)
         out(string.format("TEST movement limit: moved %.0f ft (limit %d); out of movement: %s; drift in the last 1.5 s: %d px (want 0); action id %d then %d (want 0); animation sequence %d then %d",
             state.movedFeet, state.speedFeet or T.speedFeet, tostring(state.outOfMovement),
             math.abs(me.m_pos.x - ctx.px) + math.abs(me.m_pos.y - ctx.py),
