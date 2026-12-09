@@ -405,6 +405,21 @@ local function playSequence(sprite, sequence)
     })
 end
 
+-- The 5e stat block for a creature, if the rules table knows it. Party members
+-- always use their own character numbers.
+local convertedHp = {}
+local function monsterOf(sprite)
+    if not (BG5E.rules and BG5E.rules.monsterFor) then return nil end
+    if sideOf(sprite) == "party" then return nil end
+    local ok, entry = pcall(BG5E.rules.monsterFor, nameOf(sprite))
+    return ok and entry or nil
+end
+
+local function speedOf(sprite)
+    local monster = monsterOf(sprite)
+    return ((monster and monster.speed) or BG5E.turn.baseSpeedFeet) * BG5E.turn.speedFactor
+end
+
 -- One attack, resolved by us.
 local function resolveAttack(attacker, target)
     local weapon = weaponOf(attacker)
@@ -416,6 +431,16 @@ local function resolveAttack(attacker, target)
     local fromThac0 = 22 - statOf(attacker, 7, 20)
     local attackBonus = math.max(proficiency + abilityMod, fromThac0)
     local armorClass = 20 - statOf(target, 2, 10)
+    local source = ""
+    local attackerBlock, targetBlock = monsterOf(attacker), monsterOf(target)
+    if attackerBlock then
+        -- The stat block's bonus and damage already include the ability modifier.
+        attackBonus, abilityMod = attackerBlock.hit, 0
+        weapon.count, weapon.dice, weapon.bonus = attackerBlock.count, attackerBlock.dice, attackerBlock.bonus
+        if attackerBlock.ranged ~= nil then weapon.ranged = attackerBlock.ranged end
+        source = " [" .. attackerBlock.srd .. "]"
+    end
+    if targetBlock then armorClass = targetBlock.ac end
 
     playSequence(attacker, weapon.ranged and SEQ_SHOOT or SEQ_MELEE)
     state.idleAt = Infinity_GetClockTicks() + 900
@@ -430,8 +455,8 @@ local function resolveAttack(attacker, target)
     table.insert(BG5E.turn._log, string.format("%s weapon: %s", nameOf(attacker),
         weapon.info or "could not be read, using 1d6 melee"))
     local total = roll + attackBonus
-    local header = string.format("%s attacks %s (%s): d20 %d + %d = %d vs AC %d",
-        nameOf(attacker), nameOf(target), weapon.ranged and "ranged" or "melee",
+    local header = string.format("%s%s attacks %s (%s): d20 %d + %d = %d vs AC %d",
+        nameOf(attacker), source, nameOf(target), weapon.ranged and "ranged" or "melee",
         roll, attackBonus, total, armorClass)
 
     if roll == 1 or (roll ~= 20 and total < armorClass) then
@@ -553,6 +578,7 @@ local function beginTurn(sprite, previous)
 
     state.lastX, state.lastY = sprite.m_pos.x, sprite.m_pos.y
     state.movedFeet = 0
+    state.speedFeet = speedOf(sprite)
     state.outOfMovement = false
     state.stop, state.rootFallback, state.stopPass, state.stopPassSeen = nil, nil, nil, nil
     state.enemyDeadline = nil
@@ -584,7 +610,7 @@ local function beginTurn(sprite, previous)
             nameOf(sprite), ea, BG5E.turn.enemySeconds))
     else
         say(string.format("Turn: %s (%s, EA %d). %d ft of movement. Space ends the turn.",
-            nameOf(sprite), side, ea, BG5E.turn.speedFeet))
+            nameOf(sprite), side, ea, state.speedFeet))
     end
 end
 
@@ -653,6 +679,24 @@ function BG5E.turn.start(anchorSprite)
         for _, entry in ipairs(order) do state.ids[entry.id] = true end
         state.lastGameTime = gameTime()
         state.order = order
+        -- Known monsters: lower current hit points to the 5e value, once.
+        for _, entry in ipairs(order) do
+            local sprite = EEex_GameObject_Get(entry.id)
+            local block = sprite and monsterOf(sprite)
+            if block then
+                entry.block = block.srd
+                if BG5E.rules.useMonsterHp and not convertedHp[entry.id] then
+                    convertedHp[entry.id] = true
+                    pcall(function()
+                        local hp = sprite.m_baseStats.m_hitPoints
+                        if hp > block.hp then sprite.m_baseStats.m_hitPoints = block.hp end
+                        table.insert(BG5E.turn._log, string.format("RULES: %s uses the %s stat block (AC %d, +%d, %dd%d%+d, speed %d ft); hit points %d -> %d%s",
+                            entry.name, block.srd, block.ac, block.hit, block.count, block.dice, block.bonus,
+                            block.speed, hp, sprite.m_baseStats.m_hitPoints, block.note and (" (" .. block.note .. ")") or ""))
+                    end)
+                end
+            end
+        end
         local okV, before = pcall(EEex_Sprite_GetStat, anchor, 147)
         state.visionBefore = okV and before or "?"
         visionAll()
@@ -698,7 +742,7 @@ function BG5E.turn.status()
         if not state.active then say("Turn-based mode is off.") return end
         local sprite = spriteAt(state.index)
         say(string.format("Round %d, acting: %s, moved %.0f of %d ft.", state.round,
-            sprite and nameOf(sprite) or "nobody", state.movedFeet, BG5E.turn.speedFeet))
+            sprite and nameOf(sprite) or "nobody", state.movedFeet, state.speedFeet or BG5E.turn.speedFeet))
     end)
 end
 
@@ -801,7 +845,7 @@ function BG5E_Turn_Tick()
         state.movedFeet = state.movedFeet + math.sqrt(dx * dx + dy * dy)
 
         -- The stop order takes about 0.3 s to bite, so give it slightly early.
-        if state.movedFeet >= BG5E.turn.speedFeet - BG5E.turn.stopLeadFeet and not state.outOfMovement then
+        if state.movedFeet >= (state.speedFeet or BG5E.turn.speedFeet) - BG5E.turn.stopLeadFeet and not state.outOfMovement then
             state.outOfMovement = true
             state.lastPulse = 0
             clearAllActions(sprite)

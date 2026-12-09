@@ -321,7 +321,7 @@ local SCRIPT = {
     end,
     function()
         local me, state = ctx.me, T._state
-        out(string.format("Movement used before the walk test: %.0f of %d ft", state.movedFeet, T.speedFeet))
+        out(string.format("Movement used before the walk test: %.0f of %d ft", state.movedFeet, state.speedFeet or T.speedFeet))
         -- Walk back toward where the party came from (known to be walkable).
         local tx, ty = me.m_pos.x + 1200, me.m_pos.y
         if ctx.walkTo then tx, ty = ctx.walkTo.x, ctx.walkTo.y end
@@ -339,7 +339,7 @@ local SCRIPT = {
     function()
         local me, state = ctx.me, T._state
         out(string.format("TEST movement limit: moved %.0f ft (limit %d); out of movement: %s; drift in the last 1.5 s: %d px (want 0); action id %d then %d (want 0); animation sequence %d then %d",
-            state.movedFeet, T.speedFeet, tostring(state.outOfMovement),
+            state.movedFeet, state.speedFeet or T.speedFeet, tostring(state.outOfMovement),
             math.abs(me.m_pos.x - ctx.px) + math.abs(me.m_pos.y - ctx.py),
             ctx.id1, actionId(me), ctx.seq1, sequence(me)))
         -- 6. End the turn: the test effect should lose exactly one round.
