@@ -164,22 +164,36 @@ end
 
 -- Item description screen: every screen shows the global itemDesc.item
 -- (ui.menu, menu ITEM_DESCRIPTION, text lua "itemDesc.item.description").
--- While an item is shown, put what it does under this mod's rules in front
--- of its old description. Done on the shown table itself, each frame, so it
--- also covers the places that assign itemDesc.item directly.
-local ITEM_MARK = "5th edition rules (this mod)"
+-- While an item the mod has rules for is shown, its description becomes:
+-- the 5e stat lines, then the game's own flavour text (Max 2026-12-09). The
+-- game's old "STATISTICS:" part is dropped except for the weight. Done on
+-- the shown table itself, each frame, so it also covers the places that
+-- assign itemDesc.item directly.
 BG5E.ui.itemText = true
+function BG5E.ui.rewriteDescription(resref, old)
+    local lines = BG5E.rules and BG5E.rules.itemText and BG5E.rules.itemText(resref)
+    if not lines then return nil end
+    local flavour, stats = old, ""
+    local at = string.find(old, "STATISTICS:", 1, true)
+    if at then flavour, stats = string.sub(old, 1, at - 1), string.sub(old, at) end
+    flavour = string.gsub(string.gsub(flavour, "^%s+", ""), "%s+$", "")
+    local weight = string.match(stats, "Weight:%s*[%d%.]+")
+    if weight then table.insert(lines, weight) end
+    return table.concat(lines, "\n") .. (flavour ~= "" and ("\n\n" .. flavour) or "")
+end
 function BG5E.ui.itemTick()
     if not BG5E.ui.itemText or type(itemDesc) ~= "table" then return end
     local item = itemDesc.item
     if type(item) ~= "table" or type(item.description) ~= "string" or type(item.res) ~= "string" then return end
-    if string.sub(item.description, 1, #ITEM_MARK) == ITEM_MARK then return end
+    if item.description == item._bg5eText then return end
     -- An unidentified item keeps its secrets.
     if item.identified == 0 or item.identified == false then return end
-    local lines = BG5E.rules and BG5E.rules.itemText and BG5E.rules.itemText(item.res)
-    if not lines then return end
-    item.description = ITEM_MARK .. ":\n" .. table.concat(lines, "\n")
-        .. "\n\nOriginal description (where its numbers differ, the lines above apply):\n\n" .. item.description
+    local text = BG5E.ui.rewriteDescription(item.res, item.description)
+    if not text then
+        item._bg5eText = item.description
+        return
+    end
+    item.description, item._bg5eText = text, text
     BG5E.ui.itemTexts = (BG5E.ui.itemTexts or 0) + 1
 end
 

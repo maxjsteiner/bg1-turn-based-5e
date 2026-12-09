@@ -273,8 +273,8 @@ local SCRIPT = {
             -- Dry run of the item description hook on a made-up shown item.
             local saved = itemDesc
             local shown = {}
-            for _, name in ipairs({ "RING06", "SW1H24", "CHAN01", "AROW08", "HELM04", "POTN08" }) do
-                itemDesc = { item = { res = name, description = "(old text)", identified = 1 }, mode = 0 }
+            for _, name in ipairs({ "BOW01", "BOW05", "RING06", "SW1H24", "CHAN01", "AROW08", "HELM04", "MISC75", "BRAC10", "POTN08" }) do
+                itemDesc = { item = { res = name, description = "A fine old thing, well made.\n\nSTATISTICS:\n\nTHAC0: +1\nDamage: +2\nWeight: 10", identified = 1 }, mode = 0 }
                 BG5E.ui.itemTick()
                 table.insert(shown, name .. " => " .. string.gsub(itemDesc.item.description, "\n", " / "))
             end
