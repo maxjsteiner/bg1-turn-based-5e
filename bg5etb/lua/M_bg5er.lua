@@ -85,29 +85,42 @@ BG5E.rules.abilityOrder = { "str", "dex", "con", "int", "wis", "cha" }
 -- Engine class id -> 5e class name, saving throw proficiencies, and whether
 -- the class gains Extra Attack at level 5. Multiclass ids use their first
 -- class for now.
-local CLASSES = {
-    [1]  = { "Wizard",   { "int", "wis" }, false },
-    [2]  = { "Fighter",  { "str", "con" }, true },
-    [3]  = { "Cleric",   { "wis", "cha" }, false },
-    [4]  = { "Rogue",    { "dex", "int" }, false },
-    [5]  = { "Bard",     { "dex", "cha" }, false },
-    [6]  = { "Paladin",  { "wis", "cha" }, true },
-    [7]  = { "Fighter",  { "str", "con" }, true },  -- fighter/mage
-    [8]  = { "Fighter",  { "str", "con" }, true },  -- fighter/cleric
-    [9]  = { "Fighter",  { "str", "con" }, true },  -- fighter/thief
-    [10] = { "Fighter",  { "str", "con" }, true },  -- fighter/mage/thief
-    [11] = { "Druid",    { "int", "wis" }, false },
-    [12] = { "Ranger",   { "str", "dex" }, true },
-    [13] = { "Wizard",   { "int", "wis" }, false }, -- mage/thief
-    [14] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/mage
-    [15] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/thief
-    [16] = { "Fighter",  { "str", "con" }, true },  -- fighter/druid
-    [17] = { "Fighter",  { "str", "con" }, true },  -- fighter/mage/cleric
-    [18] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/ranger
-    [19] = { "Sorcerer", { "con", "cha" }, false },
-    [20] = { "Monk",     { "str", "dex" }, true },
-    [21] = { "Druid",    { "int", "wis" }, false }, -- shaman
+-- 5e class: name, saving throw proficiencies, Extra Attack at level 5,
+-- spellcasting ability.
+local FIVE = {
+    Wizard   = { saves = { "int", "wis" }, casting = "int" },
+    Fighter  = { saves = { "str", "con" }, extra = true },
+    Cleric   = { saves = { "wis", "cha" }, casting = "wis" },
+    Rogue    = { saves = { "dex", "int" } },
+    Bard     = { saves = { "dex", "cha" }, casting = "cha" },
+    Paladin  = { saves = { "wis", "cha" }, extra = true, casting = "cha" },
+    Druid    = { saves = { "int", "wis" }, casting = "wis" },
+    Ranger   = { saves = { "str", "dex" }, extra = true, casting = "wis" },
+    Sorcerer = { saves = { "con", "cha" }, casting = "cha" },
+    Monk     = { saves = { "str", "dex" }, extra = true },
 }
+
+-- Engine class id -> 5e classes, in the order of the engine's level stats
+-- (34, 68, 69). A multiclass character keeps all its classes; saving throw
+-- proficiencies come from the first, as in 5e multiclassing.
+local CLASSES = {
+    [1]  = { "Wizard" },   [2]  = { "Fighter" }, [3]  = { "Cleric" },
+    [4]  = { "Rogue" },    [5]  = { "Bard" },    [6]  = { "Paladin" },
+    [7]  = { "Fighter", "Wizard" },
+    [8]  = { "Fighter", "Cleric" },
+    [9]  = { "Fighter", "Rogue" },
+    [10] = { "Fighter", "Wizard", "Rogue" },
+    [11] = { "Druid" },    [12] = { "Ranger" },
+    [13] = { "Wizard", "Rogue" },
+    [14] = { "Cleric", "Wizard" },
+    [15] = { "Cleric", "Rogue" },
+    [16] = { "Fighter", "Druid" },
+    [17] = { "Fighter", "Wizard", "Cleric" },
+    [18] = { "Cleric", "Ranger" },
+    [19] = { "Sorcerer" }, [20] = { "Monk" },
+    [21] = { "Druid" }, -- shaman
+}
+local LEVEL_STATS = { 34, 68, 69 }
 
 function BG5E.rules.modifier(score)
     if type(score) ~= "number" or score <= 0 then score = 10 end
@@ -129,10 +142,24 @@ end
 function BG5E.rules.character(sprite)
     local sheet = { abilities = {}, mods = {}, saves = {}, saveProficient = {} }
     local okC, classId = pcall(function() return sprite.m_typeAI.m_Class end)
-    local class = CLASSES[okC and classId or 0]
+    local names = CLASSES[okC and classId or 0] or {}
     sheet.classId = okC and classId or -1
-    sheet.class = class and class[1] or "Creature"
-    sheet.level = math.max(1, stat(sprite, 34, 1))
+    sheet.classes, sheet.rawLevels = {}, {}
+    sheet.level = 1
+    for index, name in ipairs(names) do
+        local level = math.max(1, stat(sprite, LEVEL_STATS[index], 1))
+        table.insert(sheet.classes, { name = name, level = level })
+        -- Character level for the proficiency bonus: the highest class level
+        -- (2e multiclass levels are not added up; a placeholder until Max
+        -- decides how multiclass characters convert).
+        if level > sheet.level then sheet.level = level end
+    end
+    for _, id in ipairs(LEVEL_STATS) do table.insert(sheet.rawLevels, tostring(stat(sprite, id, "?"))) end
+    if #names == 0 then sheet.level = math.max(1, stat(sprite, 34, 1)) end
+    local parts = {}
+    for _, class in ipairs(sheet.classes) do table.insert(parts, class.name .. " " .. class.level) end
+    sheet.class = #parts > 0 and table.concat(parts, " / ") or "Creature"
+    local first = FIVE[names[1] or ""]
     sheet.proficiency = BG5E.rules.proficiency(sheet.level)
     for _, key in ipairs(BG5E.rules.abilityOrder) do
         local score = stat(sprite, ABILITY_STAT[key], 10)
@@ -141,7 +168,7 @@ function BG5E.rules.character(sprite)
         sheet.mods[key] = BG5E.rules.modifier(score)
         sheet.saves[key] = sheet.mods[key]
     end
-    for _, key in ipairs(class and class[2] or {}) do
+    for _, key in ipairs(first and first.saves or {}) do
         sheet.saveProficient[key] = true
         sheet.saves[key] = sheet.saves[key] + sheet.proficiency
     end
@@ -152,22 +179,23 @@ function BG5E.rules.character(sprite)
     local okH, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
     sheet.hp = okH and hp or 0
     sheet.attacks = 1
-    if class and class[3] and sheet.level >= 5 then
-        sheet.attacks = 2
-        if class[1] == "Fighter" and sheet.level >= 11 then sheet.attacks = 3 end
-        if class[1] == "Fighter" and sheet.level >= 20 then sheet.attacks = 4 end
+    for _, class in ipairs(sheet.classes) do
+        local five = FIVE[class.name]
+        if five.extra and class.level >= 5 then
+            local attacks = 2
+            if class.name == "Fighter" and class.level >= 11 then attacks = 3 end
+            if class.name == "Fighter" and class.level >= 20 then attacks = 4 end
+            if attacks > sheet.attacks then sheet.attacks = attacks end
+        end
+        if five.casting and not sheet.castingAbility then
+            sheet.castingAbility = five.casting
+            sheet.spellDc = 8 + sheet.proficiency + sheet.mods[five.casting]
+            sheet.spellAttack = sheet.proficiency + sheet.mods[five.casting]
+        end
     end
     sheet.meleeAttack = sheet.proficiency + sheet.mods.str
     sheet.rangedAttack = sheet.proficiency + sheet.mods.dex
     sheet.initiative = sheet.mods.dex
-    sheet.spellDc = nil
-    local casting = ({ Wizard = "int", Cleric = "wis", Druid = "wis", Bard = "cha",
-        Sorcerer = "cha", Paladin = "cha", Ranger = "wis" })[sheet.class]
-    if casting then
-        sheet.castingAbility = casting
-        sheet.spellDc = 8 + sheet.proficiency + sheet.mods[casting]
-        sheet.spellAttack = sheet.proficiency + sheet.mods[casting]
-    end
     return sheet
 end
 
@@ -180,8 +208,8 @@ function BG5E.rules.describe(sprite, name)
         table.insert(saves, string.format("%s %+d%s", string.upper(key), s.saves[key], s.saveProficient[key] and "*" or ""))
     end
     return {
-        string.format("%s: %s %d (class id %d), proficiency bonus +%d, AC %d, hit points %d/%d, initiative %+d",
-            name or "?", s.class, s.level, s.classId, s.proficiency, s.armorClass, s.hp, s.maxHp, s.initiative),
+        string.format("%s: %s (class id %d, engine level stats %s), character level %d, proficiency bonus +%d, AC %d, hit points %d/%d, initiative %+d",
+            name or "?", s.class, s.classId, table.concat(s.rawLevels, "/"), s.level, s.proficiency, s.armorClass, s.hp, s.maxHp, s.initiative),
         "  " .. table.concat(abilities, ", "),
         "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
         string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",

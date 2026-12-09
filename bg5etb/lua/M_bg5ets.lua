@@ -210,6 +210,25 @@ local SCRIPT = {
                 local sprite = EEex_GameObject_Get(entry.id)
                 if sprite and T._sideOf(sprite) == "party" then
                     for _, line in ipairs(BG5E.rules.describe(sprite, entry.name)) do out("SHEET " .. line) end
+                    -- Probe: which item sits in each equipment slot, and under
+                    -- which field name the item's resource name can be read.
+                    local gear, how = {}, "?"
+                    for slot = 0, 38 do
+                        local okI, item = pcall(function() return sprite.m_equipment.m_items:get(slot) end)
+                        if okI and item then
+                            local name = nil
+                            for _, field in ipairs({ "cResRef", "m_resRef", "m_cResRef", "resref" }) do
+                                local okF, value = pcall(function() return item[field]:get() end)
+                                if okF and type(value) == "string" and value ~= "" then name, how = value, field break end
+                            end
+                            if not name then
+                                local okP, value = pcall(function() return item.pRes.resref:get() end)
+                                if okP and type(value) == "string" then name, how = value, "pRes.resref" end
+                            end
+                            table.insert(gear, slot .. "=" .. tostring(name))
+                        end
+                    end
+                    out(string.format("GEAR %s (field %s): %s", entry.name, how, table.concat(gear, " ")))
                 end
             end
         end)

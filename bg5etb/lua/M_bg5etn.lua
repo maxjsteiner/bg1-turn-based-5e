@@ -588,6 +588,10 @@ local function resolveAttack(attacker, target)
     local weapon = weaponOf(attacker)
     local level = math.max(1, statOf(attacker, 34, 1))
     local proficiency = 2 + math.floor((math.min(level, 20) - 1) / 4)
+    if sideOf(attacker) == "party" and BG5E.rules and BG5E.rules.character then
+        local okS, sheet = pcall(BG5E.rules.character, attacker)
+        if okS and sheet then proficiency = sheet.proficiency end
+    end
     local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
     local attackBonus = proficiency + abilityMod
     if sideOf(attacker) ~= "party" then
