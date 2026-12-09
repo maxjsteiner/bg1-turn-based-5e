@@ -212,7 +212,7 @@ local SCRIPT = {
                 local d = BG5E.itemData and BG5E.itemData[name]
                 return name .. "=" .. (d and string.format("type %d ench %d base %d bonus %d", d.type, d.ench, d.base, d.bonus) or "missing")
             end
-            out(string.format("ITEMS: %d items with armour class data; %s; %s; %s; %s; %s; %s", count,
+            out(string.format("ITEMS: %d items with armour, weapon or magic data; %s; %s; %s; %s; %s; %s", count,
                 show("LEAT01"), show("CHAN01"), show("PLAT01"), show("PLAT04"), show("SHLD04"), show("RING06")))
         end)
         try("character screen", function()

@@ -364,7 +364,7 @@ function BG5E.rules.character(sprite)
     -- shared out evenly, the first class taking what is left over.
     sheet.engineXp = stat(sprite, 44, 0)
     sheet.xp = math.floor(sheet.engineXp * BG5E.rules.xpFactor)
-    if BG5E.rules.levelFromXp and #names > 0 and sheet.engineXp > 0 then
+    if BG5E.rules.levelFromXp and #names > 0 then
         sheet.level = BG5E.rules.levelForXp(sheet.xp)
         local each, rest = math.floor(sheet.level / #names), sheet.level % #names
         local kept = {}

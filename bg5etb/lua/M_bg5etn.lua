@@ -621,8 +621,9 @@ local function convertMonster(entry, sprite)
             table.insert(tried, field .. "=" .. tostring(okF))
             if okF then break end
         end
-        table.insert(BG5E.turn._log, string.format("XP: %s is CR %s, 5e XP %d, engine reward wanted %d; engine value before %s; fields %s",
-            entry.name, tostring(reward.cr), reward.xp, want, tostring(before), table.concat(tried, " ")))
+        local okA, after = pcall(function() return sprite.m_baseStats.m_xpValue end)
+        table.insert(BG5E.turn._log, string.format("XP: %s is CR %s, 5e XP %d, engine reward wanted %d; engine value before %s, field now %s; fields %s",
+            entry.name, tostring(reward.cr), reward.xp, want, tostring(before), tostring(okA and after), table.concat(tried, " ")))
     end
     if BG5E.rules.useMonsterHp and not convertedHp[entry.id] then
         convertedHp[entry.id] = true
