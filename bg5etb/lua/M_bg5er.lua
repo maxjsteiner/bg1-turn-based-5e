@@ -72,3 +72,141 @@ function BG5E.rules.monsterFor(name)
     end
     return nil
 end
+
+-- ---------------------------------------------------------------------------
+-- Character numbers, 5e style (no THAC0, no descending armour class).
+-- Engine stat ids: 1 max HP, 2 armour class (descending), 34 level,
+-- 36 Str, 38 Int, 39 Wis, 40 Dex, 41 Con, 42 Cha.
+-- ---------------------------------------------------------------------------
+
+local ABILITY_STAT = { str = 36, int = 38, wis = 39, dex = 40, con = 41, cha = 42 }
+BG5E.rules.abilityOrder = { "str", "dex", "con", "int", "wis", "cha" }
+
+-- Engine class id -> 5e class name, saving throw proficiencies, and whether
+-- the class gains Extra Attack at level 5. Multiclass ids use their first
+-- class for now.
+local CLASSES = {
+    [1]  = { "Wizard",   { "int", "wis" }, false },
+    [2]  = { "Fighter",  { "str", "con" }, true },
+    [3]  = { "Cleric",   { "wis", "cha" }, false },
+    [4]  = { "Rogue",    { "dex", "int" }, false },
+    [5]  = { "Bard",     { "dex", "cha" }, false },
+    [6]  = { "Paladin",  { "wis", "cha" }, true },
+    [7]  = { "Fighter",  { "str", "con" }, true },  -- fighter/mage
+    [8]  = { "Fighter",  { "str", "con" }, true },  -- fighter/cleric
+    [9]  = { "Fighter",  { "str", "con" }, true },  -- fighter/thief
+    [10] = { "Fighter",  { "str", "con" }, true },  -- fighter/mage/thief
+    [11] = { "Druid",    { "int", "wis" }, false },
+    [12] = { "Ranger",   { "str", "dex" }, true },
+    [13] = { "Wizard",   { "int", "wis" }, false }, -- mage/thief
+    [14] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/mage
+    [15] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/thief
+    [16] = { "Fighter",  { "str", "con" }, true },  -- fighter/druid
+    [17] = { "Fighter",  { "str", "con" }, true },  -- fighter/mage/cleric
+    [18] = { "Cleric",   { "wis", "cha" }, false }, -- cleric/ranger
+    [19] = { "Sorcerer", { "con", "cha" }, false },
+    [20] = { "Monk",     { "str", "dex" }, true },
+    [21] = { "Druid",    { "int", "wis" }, false }, -- shaman
+}
+
+function BG5E.rules.modifier(score)
+    if type(score) ~= "number" or score <= 0 then score = 10 end
+    return math.floor((score - 10) / 2)
+end
+
+function BG5E.rules.proficiency(level)
+    level = math.max(1, math.min(20, level or 1))
+    return 2 + math.floor((level - 1) / 4)
+end
+
+local function stat(sprite, id, default)
+    local ok, value = pcall(EEex_Sprite_GetStat, sprite, id)
+    if ok and type(value) == "number" then return value end
+    return default
+end
+
+-- Everything the combat code and the character screen need for one creature.
+function BG5E.rules.character(sprite)
+    local sheet = { abilities = {}, mods = {}, saves = {}, saveProficient = {} }
+    local okC, classId = pcall(function() return sprite.m_typeAI.m_Class end)
+    local class = CLASSES[okC and classId or 0]
+    sheet.classId = okC and classId or -1
+    sheet.class = class and class[1] or "Creature"
+    sheet.level = math.max(1, stat(sprite, 34, 1))
+    sheet.proficiency = BG5E.rules.proficiency(sheet.level)
+    for _, key in ipairs(BG5E.rules.abilityOrder) do
+        local score = stat(sprite, ABILITY_STAT[key], 10)
+        if score <= 0 then score = 10 end
+        sheet.abilities[key] = score
+        sheet.mods[key] = BG5E.rules.modifier(score)
+        sheet.saves[key] = sheet.mods[key]
+    end
+    for _, key in ipairs(class and class[2] or {}) do
+        sheet.saveProficient[key] = true
+        sheet.saves[key] = sheet.saves[key] + sheet.proficiency
+    end
+    -- Armour class: the engine's descending value turned around (10 stays 10,
+    -- plate mail's 3 becomes 17). Includes whatever the gear and Dexterity add.
+    sheet.armorClass = 20 - stat(sprite, 2, 10)
+    sheet.maxHp = stat(sprite, 1, 0)
+    local okH, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
+    sheet.hp = okH and hp or 0
+    sheet.attacks = 1
+    if class and class[3] and sheet.level >= 5 then
+        sheet.attacks = 2
+        if class[1] == "Fighter" and sheet.level >= 11 then sheet.attacks = 3 end
+        if class[1] == "Fighter" and sheet.level >= 20 then sheet.attacks = 4 end
+    end
+    sheet.meleeAttack = sheet.proficiency + sheet.mods.str
+    sheet.rangedAttack = sheet.proficiency + sheet.mods.dex
+    sheet.initiative = sheet.mods.dex
+    sheet.spellDc = nil
+    local casting = ({ Wizard = "int", Cleric = "wis", Druid = "wis", Bard = "cha",
+        Sorcerer = "cha", Paladin = "cha", Ranger = "wis" })[sheet.class]
+    if casting then
+        sheet.castingAbility = casting
+        sheet.spellDc = 8 + sheet.proficiency + sheet.mods[casting]
+        sheet.spellAttack = sheet.proficiency + sheet.mods[casting]
+    end
+    return sheet
+end
+
+-- One line per fact, for the message window and the test log.
+function BG5E.rules.describe(sprite, name)
+    local s = BG5E.rules.character(sprite)
+    local abilities, saves = {}, {}
+    for _, key in ipairs(BG5E.rules.abilityOrder) do
+        table.insert(abilities, string.format("%s %d (%+d)", string.upper(key), s.abilities[key], s.mods[key]))
+        table.insert(saves, string.format("%s %+d%s", string.upper(key), s.saves[key], s.saveProficient[key] and "*" or ""))
+    end
+    return {
+        string.format("%s: %s %d (class id %d), proficiency bonus +%d, AC %d, hit points %d/%d, initiative %+d",
+            name or "?", s.class, s.level, s.classId, s.proficiency, s.armorClass, s.hp, s.maxHp, s.initiative),
+        "  " .. table.concat(abilities, ", "),
+        "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
+        string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",
+            s.meleeAttack, s.rangedAttack, s.attacks,
+            s.spellDc and string.format("; spell save DC %d, spell attack %+d (%s)", s.spellDc, s.spellAttack, string.upper(s.castingAbility)) or ""),
+    }
+end
+
+-- A saving throw: returns success, the d20 roll and the total.
+function BG5E.rules.savingThrow(sprite, ability, dc)
+    local s = BG5E.rules.character(sprite)
+    local roll = math.random(1, 20)
+    local total = roll + (s.saves[ability] or 0)
+    return total >= dc, roll, total
+end
+
+-- Console command: BG5E.sheet() shows the 5e numbers of the selected character.
+function BG5E.sheet()
+    local sprite = EEex_Sprite_GetSelected and EEex_Sprite_GetSelected()
+    if not sprite then
+        Infinity_DisplayString("[BG5e] Select one character first.")
+        return
+    end
+    local okN, name = pcall(EEex_Sprite_GetName, sprite)
+    for _, line in ipairs(BG5E.rules.describe(sprite, okN and name or "?")) do
+        Infinity_DisplayString("[BG5e] " .. line)
+    end
+end

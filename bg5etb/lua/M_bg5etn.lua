@@ -589,10 +589,14 @@ local function resolveAttack(attacker, target)
     local level = math.max(1, statOf(attacker, 34, 1))
     local proficiency = 2 + math.floor((math.min(level, 20) - 1) / 4)
     local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
-    -- Use whichever is better: the 5e-style bonus, or the creature's own THAC0
-    -- translated (THAC0 20 = +2). Keeps monsters with no ability scores sensible.
-    local fromThac0 = 22 - statOf(attacker, 7, 20)
-    local attackBonus = math.max(proficiency + abilityMod, fromThac0)
+    local attackBonus = proficiency + abilityMod
+    if sideOf(attacker) ~= "party" then
+        -- A monster the rules table does not know: use whichever is better,
+        -- the 5e-style bonus or its own THAC0 translated (THAC0 20 = +2), so
+        -- creatures without ability scores stay sensible. Party members never
+        -- use THAC0.
+        attackBonus = math.max(attackBonus, 22 - statOf(attacker, 7, 20))
+    end
     local armorClass = 20 - statOf(target, 2, 10)
     local source = ""
     local attackerBlock, targetBlock = monsterOf(attacker), monsterOf(target)
@@ -797,6 +801,11 @@ local function beginTurn(sprite, previous)
     do
         local block = monsterOf(sprite)
         if block and block.attacks then state.attacksLeft = block.attacks end
+        if not block and sideOf(sprite) == "party" and BG5E.rules and BG5E.rules.character then
+            -- Extra Attack for the martial classes from level 5.
+            local okS, sheet = pcall(BG5E.rules.character, sprite)
+            if okS and sheet then state.attacksLeft = sheet.attacks end
+        end
     end
     state.pendingTargetId = nil
     state.endAt = nil
