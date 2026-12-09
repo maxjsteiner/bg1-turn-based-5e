@@ -800,6 +800,7 @@ local function beginTurn(sprite, previous)
     state.endAt = nil
     state.enemyStartAt = nil
     state.saidSpent = false
+    state.saidAuto = false
     -- Drop whatever the creature was doing or had queued before its turn began.
     clearAllActions(sprite)
     pcall(function()
@@ -1011,6 +1012,7 @@ end
 -- Automatic start (Max, 2026-12-08): turn mode begins by itself as soon as a
 -- party member sights a hostile creature. After the mode ends it re-arms once
 -- no hostile is in sight, so stopping by hand does not restart it at once.
+BG5E.turn.clickToAttack = true
 BG5E.turn.autoStart = true
 BG5E.turn.sightPixels = 448 -- the engine's default sight radius
 
@@ -1321,6 +1323,19 @@ if EEex_Action_AddSpriteStartedActionListener then
             -- script must not act.
             if BG5E.turn.ownCombat and state.mode == "hold" and sideOf(sprite) == "hostile" and id ~= 23 then
                 action.m_actionID = 0
+                return
+            end
+            if BG5E.turn.ownCombat and state.mode == "hold" and ATTACK_ACTIONS[id]
+                and BG5E.turn.clickToAttack and sideOf(sprite) == "party" and id ~= 3 then
+                -- Max, 2026-12-08: a party member attacks only on the player's
+                -- click. A click gives the plain Attack action (id 3, assumed);
+                -- scripts and automatic follow-ups use the other attack ids.
+                action.m_actionID = 0
+                if not state.saidAuto then
+                    state.saidAuto = true
+                    note(string.format("%s: automatic attack ignored (action id %d). Click an enemy to attack.",
+                        nameOf(sprite), id))
+                end
                 return
             end
             if BG5E.turn.ownCombat and state.mode == "hold" and ATTACK_ACTIONS[id] then
