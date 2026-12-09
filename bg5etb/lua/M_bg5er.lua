@@ -473,6 +473,25 @@ function BG5E.rules.onHitDamage(names, target, critical)
     return total, table.concat(parts, " + ")
 end
 
+-- The same extra damage as text for the character screen ("1 fire").
+function BG5E.rules.onHitText(names)
+    local parts = {}
+    if type(BG5E.itemHitData) ~= "table" then return "" end
+    for _, name in ipairs(names or {}) do
+        for _, hit in ipairs((not HIT_SKIP[name]) and BG5E.itemHitData[name] or {}) do
+            local kind = HIT_TYPE[hit.dmg]
+            if kind and hit.save == 0 then
+                local amount = ""
+                if hit.count > 0 and hit.sides > 0 then amount = hit.count .. "d" .. hit.sides end
+                if hit.fixed ~= 0 then amount = amount .. (amount ~= "" and string.format("%+d", hit.fixed) or tostring(hit.fixed)) end
+                local chance = math.min(100, hit.high - hit.low + 1)
+                table.insert(parts, amount .. " " .. kind .. (chance < 100 and string.format(" (%d%% of hits)", chance) or ""))
+            end
+        end
+    end
+    return table.concat(parts, " + ")
+end
+
 -- Damage after the target's resistances from worn items: half, rounded down.
 -- Returns the damage and whether a resistance applied.
 function BG5E.rules.resistDamage(target, damage, damageType, ranged)
@@ -594,6 +613,21 @@ function BG5E.rules.character(sprite)
     end
     sheet.meleeAttack = sheet.proficiency + sheet.mods.str
     sheet.rangedAttack = sheet.proficiency + sheet.mods.dex
+    -- The weapon in hand, the way an attack with it is rolled.
+    local okW, weapon = pcall(BG5E.rules.weapon, sprite)
+    if okW and weapon then
+        local mod = sheet.mods.str
+        if weapon.ranged and not weapon.finesse then mod = sheet.mods.dex
+        elseif weapon.finesse then mod = math.max(sheet.mods.str, sheet.mods.dex) end
+        sheet.weaponName = weapon.name
+        sheet.weaponAttack = sheet.proficiency + mod + weapon.magic
+        local bonus = mod + weapon.magic
+        sheet.weaponDamage = string.format("%dd%d%s %s", weapon.count, weapon.dice,
+            bonus ~= 0 and string.format("%+d", bonus) or "", weapon.damageType or "")
+        local okX, extra = pcall(BG5E.rules.onHitText, weapon.hitItems)
+        if okX and extra ~= "" then sheet.weaponDamage = sheet.weaponDamage .. " + " .. extra end
+        sheet.weaponMagic = weapon.magic
+    end
     sheet.initiative = sheet.mods.dex
     return sheet
 end
@@ -649,8 +683,9 @@ function BG5E.rules.describe(sprite, name)
         "  Saving throws (* = proficient): " .. table.concat(saves, ", ")
             .. "; resistances: " .. (#s.resist > 0 and table.concat(s.resist, ", ") or "none")
             .. "; from items: " .. (#s.itemNotes > 0 and table.concat(s.itemNotes, " | ") or "nothing"),
-        string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",
-            s.meleeAttack, s.rangedAttack, s.attacks,
+        string.format("  Attack: melee %+d, ranged %+d, weapon in hand %s, attacks per Attack action %d%s",
+            s.meleeAttack, s.rangedAttack,
+            s.weaponName and string.format("%s %+d to hit, %s", s.weaponName, s.weaponAttack, s.weaponDamage) or "unknown", s.attacks,
             s.spellDc and string.format("; spell save DC %d, spell attack %+d (%s)", s.spellDc, s.spellAttack, string.upper(s.castingAbility)) or ""),
     }
 end

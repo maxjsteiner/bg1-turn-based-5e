@@ -50,15 +50,20 @@ function BG5E.ui.combatText(sprite, shown)
         table.insert(lines, label .. ": " .. tostring(value) .. "^-" .. (detail and detail ~= "" and ("\n" .. detail) or ""))
     end
     add("Class", s.class)
-    add("Hit Points", s.hp .. "/" .. s.maxHp)
+    add("Level", s.level, string.format("Experience %d%s", s.xp or 0,
+        s.nextXp and (", next level at " .. tostring(s.nextXp)) or ""))
+    add("Hit Points", s.hp .. "/" .. s.maxHp, s.hitDice and ("Hit dice " .. table.concat(s.hitDice, " + ")
+        .. string.format(", Constitution %+d per level", s.mods.con)) or nil)
     add("Armor Class", s.armorClass, s.armorDetail)
     add("Proficiency Bonus", string.format("%+d", s.proficiency))
     add("Initiative", string.format("%+d", s.initiative))
-    add("Attack Bonus", string.format("melee %+d, ranged %+d", s.meleeAttack, s.rangedAttack))
-    add("Attacks per Attack action", s.attacks)
-    if shown and shown.damage then
-        pcall(function() add("Damage", shown.damage.min .. "-" .. shown.damage.max, shown.damage.details) end)
+    if s.weaponName then
+        local name = string.upper(string.sub(s.weaponName, 1, 1)) .. string.sub(s.weaponName, 2)
+        add("Weapon in Hand", name, string.format("Attack %+d\nDamage %s", s.weaponAttack, s.weaponDamage))
     end
+    add("Attack Bonus", string.format("melee %+d, ranged %+d", s.meleeAttack, s.rangedAttack),
+        "Proficiency plus Strength (melee) or Dexterity (ranged), before the weapon's own bonus")
+    add("Attacks per Attack action", s.attacks)
     if s.spellDc then
         add("Spell Save DC", s.spellDc, string.format("Spell attack %+d (%s)", s.spellAttack, ABILITY_NAMES[s.castingAbility]))
     end
@@ -67,9 +72,16 @@ function BG5E.ui.combatText(sprite, shown)
         table.insert(saves, string.format("%s %+d%s", ABILITY_NAMES[key], s.saves[key],
             s.saveProficient[key] and " (proficient)" or ""))
     end
+    if (s.itemSaveAll or 0) ~= 0 then
+        table.insert(saves, string.format("(includes %+d to all from items)", s.itemSaveAll))
+    end
     add("Saving Throws", "", table.concat(saves, "\n"))
+    add("Resistances", #s.resist > 0 and table.concat(s.resist, ", ") or "none",
+        #s.resist > 0 and "Half damage of these types" or nil)
+    if type(s.itemNotes) == "table" and #s.itemNotes > 0 then
+        add("From Worn Items", "", table.concat(s.itemNotes, "\n"))
+    end
     if shown and shown.proficiencies then
-        pcall(function() add("Resistances", "", shown.proficiencies.resistances) end)
         pcall(function() add("Current Script", "", shown.proficiencies.currentScript) end)
     end
     return table.concat(lines, "\n\n") .. "\n\n"
@@ -108,6 +120,7 @@ local function install()
                     if not sprite then return nil end
                     local s = BG5E.rules.character(sprite)
                     if newName == "AC" then return s.armorClass end
+                    if s.weaponAttack then return string.format("%+d", s.weaponAttack) end
                     return string.format("%+d / %+d", s.meleeAttack, s.rangedAttack)
                 end)
                 if ok and value ~= nil then return value end
