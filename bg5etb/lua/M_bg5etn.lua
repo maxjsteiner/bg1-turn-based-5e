@@ -666,6 +666,7 @@ local function resolveAttack(attacker, target)
             else abilityMod = weapon.ranged and dex or str end
             magic = five.magic
             weapon.bonus = magic
+            weapon.damageType = five.damageType
             weapon.info = (weapon.info or "") .. "; 5e: " .. five.detail
         elseif not okW then
             weapon.info = (weapon.info or "") .. "; 5e weapon lookup failed: " .. tostring(five)
@@ -731,6 +732,12 @@ local function resolveAttack(attacker, target)
     local damage = weapon.bonus + abilityMod
     for _ = 1, diceCount do damage = damage + math.random(1, weapon.dice) end
     if damage < 1 then damage = 1 end
+    -- Resistance from the target's worn items halves the damage.
+    local resisted = false
+    if BG5E.rules and BG5E.rules.resistDamage then
+        local okR, after, did = pcall(BG5E.rules.resistDamage, target, damage, weapon.damageType or "bludgeoning", weapon.ranged)
+        if okR and did then damage, resisted = after, true end
+    end
 
     local dropped = false
     if BG5E.turn.deathSaves and sideOf(target) == "party" and targetEntry then
@@ -758,8 +765,9 @@ local function resolveAttack(attacker, target)
     }) end
     if dropped then knockDown(target, "hit by " .. nameOf(attacker)) end
     local okHp, hpBefore = pcall(function() return target.m_baseStats.m_hitPoints end)
-    note(string.format("%s: %s for %d (%dd%d%+d); target now has %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
-        damage, diceCount, weapon.dice, weapon.bonus + abilityMod, tostring(okHp and hpBefore)))
+    note(string.format("%s: %s for %d (%dd%d%+d%s); target now has %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
+        damage, diceCount, weapon.dice, weapon.bonus + abilityMod,
+        resisted and (", halved by resistance to " .. (weapon.damageType or "bludgeoning")) or "", tostring(okHp and hpBefore)))
     return true
 end
 

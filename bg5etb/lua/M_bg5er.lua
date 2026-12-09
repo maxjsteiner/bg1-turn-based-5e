@@ -364,9 +364,85 @@ function BG5E.rules.weapon(sprite)
     end
     if not kind then return nil end
     return { name = kind[1], count = kind[2], dice = kind[3], finesse = kind.finesse or false,
-        ranged = kind.ranged or false, magic = magic,
+        ranged = kind.ranged or false, magic = magic, damageType = BG5E.rules.damageType(data.dtype),
         detail = string.format("%s (%s, category %d): %dd%d, magic +%d%s", kind[1], source, data.type,
             kind[2], kind[3], magic, kind.finesse and ", finesse" or "") }
+end
+
+-- Saving throw bonuses and damage resistances from worn items (item plan,
+-- step 1). The installer wrote BG5E.itemFxData: per item the five old saving
+-- throw changes and a bit set of resistance bonuses.
+--   Saves: what an item adds to all five old saves it adds to every 5e
+--     saving throw (Ring of Protection +1 = +1 to all, the 5e ring's rule;
+--     BG1 values kept, Max 2026-12-08). What it adds to only some of them
+--     goes to one ability: death and polymorph = Constitution, wands and
+--     breath = Dexterity, spells = Wisdom (my mapping, a guess).
+--   Resistances: any bonus, however small, is full 5e resistance = half
+--     damage of that type (Max 2026-12-08). Missile resistance counts
+--     against piercing from ranged weapons only. Magic resistance is only
+--     recorded for now (5e: advantage on saves against spells).
+local RESIST_BITS = {
+    { 1, "acid" }, { 2, "cold" }, { 4, "lightning" }, { 8, "fire" }, { 16, "force" },
+    { 32, "slashing" }, { 64, "bludgeoning" }, { 128, "piercing" }, { 256, "missile" },
+    { 512, "poison" }, { 1024, "magic" },
+}
+local SAVE_ABILITY = { "con", "dex", "con", "dex", "wis" } -- death, wands, polymorph, breath, spells
+local function hasBit(value, bit) return math.floor(value / bit) % 2 == 1 end
+function BG5E.rules.itemBonuses(sprite)
+    local out = { saveAll = 0, saves = { str = 0, dex = 0, con = 0, int = 0, wis = 0, cha = 0 },
+        resist = {}, items = {} }
+    if type(BG5E.itemFxData) ~= "table" then return out end
+    local slots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+    local okS, weaponSlot = pcall(function() return sprite.m_equipment.m_selectedWeapon end)
+    if okS and type(weaponSlot) == "number" and weaponSlot > 9 then table.insert(slots, weaponSlot) end
+    for _, slot in ipairs(slots) do
+        local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
+        local fx = ok and type(name) == "string" and BG5E.itemFxData[string.upper(name)] or nil
+        if fx then
+            -- The part shared by all five old saves (the value nearest zero
+            -- when they all point the same way) goes to every 5e save.
+            local low, high = fx.saves[1], fx.saves[1]
+            for i = 2, 5 do low, high = math.min(low, fx.saves[i]), math.max(high, fx.saves[i]) end
+            local common = (low > 0 and low) or (high < 0 and high) or 0
+            out.saveAll = out.saveAll + common
+            local extra = {}
+            for i = 1, 5 do
+                local rest, key = fx.saves[i] - common, SAVE_ABILITY[i]
+                if rest ~= 0 and (extra[key] == nil or math.abs(rest) > math.abs(extra[key])) then extra[key] = rest end
+            end
+            local parts = {}
+            if common ~= 0 then table.insert(parts, string.format("all saves %+d", common)) end
+            for key, value in pairs(extra) do
+                out.saves[key] = out.saves[key] + value
+                table.insert(parts, string.format("%s save %+d", string.upper(key), value))
+            end
+            for _, bit in ipairs(RESIST_BITS) do
+                if hasBit(fx.res or 0, bit[1]) then
+                    out.resist[bit[2]] = true
+                    table.insert(parts, "resist " .. bit[2])
+                end
+            end
+            table.insert(out.items, string.upper(name) .. ": " .. table.concat(parts, ", "))
+        end
+    end
+    return out
+end
+
+-- The 5e damage type of an engine weapon damage type (item ability 0x1c).
+-- Mixed types use the first one named.
+local DAMAGE_TYPE = { [1] = "piercing", [2] = "bludgeoning", [3] = "slashing", [4] = "piercing",
+    [5] = "bludgeoning", [6] = "piercing", [7] = "piercing", [8] = "bludgeoning" }
+function BG5E.rules.damageType(code) return DAMAGE_TYPE[code or 0] or "bludgeoning" end
+
+-- Damage after the target's resistances from worn items: half, rounded down.
+-- Returns the damage and whether a resistance applied.
+function BG5E.rules.resistDamage(target, damage, damageType, ranged)
+    local ok, bonuses = pcall(BG5E.rules.itemBonuses, target)
+    if not ok or not bonuses then return damage, false end
+    if bonuses.resist[damageType] or (ranged and damageType == "piercing" and bonuses.resist.missile) then
+        return math.floor(damage / 2), true
+    end
+    return damage, false
 end
 
 -- Everything the combat code and the character screen need for one creature.
@@ -439,6 +515,18 @@ function BG5E.rules.character(sprite)
     for _, key in ipairs(first and first.saves or {}) do
         sheet.saveProficient[key] = true
         sheet.saves[key] = sheet.saves[key] + sheet.proficiency
+    end
+    sheet.itemSaves, sheet.resist, sheet.itemNotes = "", {}, {}
+    local okB, bonuses = pcall(BG5E.rules.itemBonuses, sprite)
+    if okB and bonuses then
+        for _, key in ipairs(BG5E.rules.abilityOrder) do
+            sheet.saves[key] = sheet.saves[key] + bonuses.saveAll + bonuses.saves[key]
+        end
+        sheet.itemSaveAll = bonuses.saveAll
+        sheet.itemNotes = bonuses.items
+        for _, bit in ipairs(RESIST_BITS) do
+            if bonuses.resist[bit[2]] then table.insert(sheet.resist, bit[2]) end
+        end
     end
     -- Armour class: the engine's descending value turned around (10 stays 10,
     -- plate mail's 3 becomes 17). Includes whatever the gear and Dexterity add.
@@ -519,7 +607,9 @@ function BG5E.rules.describe(sprite, name)
         string.format("  5e experience %d (engine %d x %s), next level at %s; 5e hit point maximum %d (%s, Con %+d per level)",
             s.xp, s.engineXp, tostring(BG5E.rules.xpFactor), tostring(s.nextXp or "-"), s.maxHp5e, table.concat(s.hitDice, " + "), s.mods.con),
         "  " .. table.concat(abilities, ", "),
-        "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
+        "  Saving throws (* = proficient): " .. table.concat(saves, ", ")
+            .. "; resistances: " .. (#s.resist > 0 and table.concat(s.resist, ", ") or "none")
+            .. "; from items: " .. (#s.itemNotes > 0 and table.concat(s.itemNotes, " | ") or "nothing"),
         string.format("  Attack: melee %+d, ranged %+d, attacks per Attack action %d%s",
             s.meleeAttack, s.rangedAttack, s.attacks,
             s.spellDc and string.format("; spell save DC %d, spell attack %+d (%s)", s.spellDc, s.spellAttack, string.upper(s.castingAbility)) or ""),

@@ -212,6 +212,14 @@ local SCRIPT = {
                 local d = BG5E.itemData and BG5E.itemData[name]
                 return name .. "=" .. (d and string.format("type %d ench %d base %d bonus %d", d.type, d.ench, d.base, d.bonus) or "missing")
             end
+            local fxCount = 0
+            for _ in pairs(BG5E.itemFxData or {}) do fxCount = fxCount + 1 end
+            local function showFx(name)
+                local f = BG5E.itemFxData and BG5E.itemFxData[name]
+                return name .. "=" .. (f and string.format("saves %d/%d/%d/%d/%d res %d", f.saves[1], f.saves[2], f.saves[3], f.saves[4], f.saves[5], f.res) or "none")
+            end
+            out(string.format("ITEMFX: %d items change saves or resistances while worn; %s; %s; %s; %s; %s", fxCount,
+                showFx("RING06"), showFx("CLCK01"), showFx("RING02"), showFx("PLAT06"), showFx("HELM03")))
             out(string.format("ITEMS: %d items with armour, weapon or magic data; %s; %s; %s; %s; %s; %s", count,
                 show("LEAT01"), show("CHAN01"), show("PLAT01"), show("PLAT04"), show("SHLD04"), show("RING06")))
         end)
