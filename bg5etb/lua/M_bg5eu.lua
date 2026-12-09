@@ -139,8 +139,33 @@ local function install()
     end
 end
 
+-- Item description screen: every screen shows the global itemDesc.item
+-- (ui.menu, menu ITEM_DESCRIPTION, text lua "itemDesc.item.description").
+-- While an item is shown, put what it does under this mod's rules in front
+-- of its old description. Done on the shown table itself, each frame, so it
+-- also covers the places that assign itemDesc.item directly.
+local ITEM_MARK = "5th edition rules (this mod)"
+BG5E.ui.itemText = true
+function BG5E.ui.itemTick()
+    if not BG5E.ui.itemText or type(itemDesc) ~= "table" then return end
+    local item = itemDesc.item
+    if type(item) ~= "table" or type(item.description) ~= "string" or type(item.res) ~= "string" then return end
+    if string.sub(item.description, 1, #ITEM_MARK) == ITEM_MARK then return end
+    -- An unidentified item keeps its secrets.
+    if item.identified == 0 or item.identified == false then return end
+    local lines = BG5E.rules and BG5E.rules.itemText and BG5E.rules.itemText(item.res)
+    if not lines then return end
+    item.description = ITEM_MARK .. ":\n" .. table.concat(lines, "\n")
+        .. "\n\nOriginal description (where its numbers differ, the lines above apply):\n\n" .. item.description
+    BG5E.ui.itemTexts = (BG5E.ui.itemTexts or 0) + 1
+end
+
 local nextCheck = 0
 function BG5E_UI_Tick()
+    do
+        local okI, errI = pcall(BG5E.ui.itemTick)
+        if not okI then BG5E.ui.lastError = tostring(errI) end
+    end
     local clock = Infinity_GetClockTicks()
     if clock < nextCheck then return end
     nextCheck = clock + 1000

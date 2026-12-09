@@ -269,6 +269,23 @@ local SCRIPT = {
                 BG5E.turn._nameOf(who), before.armorClass, after.armorClass, after.armorDetail, before.saves.str, after.saves.str,
                 before.attacks, after.attacks, table.concat(after.resist, ","), table.concat(after.itemNotes, " | ")))
         end)
+        try("item description", function()
+            -- Dry run of the item description hook on a made-up shown item.
+            local saved = itemDesc
+            local shown = {}
+            for _, name in ipairs({ "RING06", "SW1H24", "CHAN01", "AROW08", "HELM04", "POTN08" }) do
+                itemDesc = { item = { res = name, description = "(old text)", identified = 1 }, mode = 0 }
+                BG5E.ui.itemTick()
+                table.insert(shown, name .. " => " .. string.gsub(itemDesc.item.description, "\n", " / "))
+            end
+            itemDesc = { item = { res = "SW1H24", description = "(old text)", identified = 0 }, mode = 0 }
+            BG5E.ui.itemTick()
+            table.insert(shown, "unidentified SW1H24 => " .. itemDesc.item.description)
+            itemDesc = saved
+            for _, text in ipairs(shown) do out("ITEMTEXT " .. text) end
+            out(string.format("ITEMTEXT ui tick is a %s; live itemDesc is a %s; texts added so far %s",
+                type(BG5E_UI_Tick), type(itemDesc), tostring(BG5E.ui.itemTexts)))
+        end)
         try("character screen", function()
             out(string.format("UI: wrappers installed %s time(s); updateAttrTable is a %s, getStat is a %s, uiStrings.THAC0_LABEL = %s; last error: %s",
                 tostring(BG5E.ui.installs), type(updateAttrTable), type(getStat),
