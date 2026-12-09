@@ -293,6 +293,29 @@ local SCRIPT = {
             local who = acting()
             local text = string.gsub(BG5E.ui.combatText(who, nil), "\n", " | ")
             out("UI combat page for " .. T._nameOf(who) .. ": " .. text)
+            out("UI first page for " .. T._nameOf(who) .. ": " .. string.gsub(BG5E.ui.infoText(who, nil), "\n", " | "))
+            out("UI class page: " .. string.gsub(BG5E.ui.classText(who), "\n", " | "))
+            local wrapped = {}
+            for _, name in ipairs({ "displaySTR", "getNextLevelString", "getClassString", "getInventoryTHAC0",
+                "getInventoryTHAC0Details", "getInventoryDamage", "getInventoryDamageDetails", "getPercent" }) do
+                table.insert(wrapped, name .. "=" .. tostring(BG5E.ui._wrapped and BG5E.ui._wrapped[name] ~= nil and _G[name] == BG5E.ui._wrapped[name]))
+            end
+            out("UI replaced helpers: " .. table.concat(wrapped, ", "))
+            local savedId, savedCurrent = id, currentID
+            id, currentID = who.m_id, who.m_id
+            local parts = {}
+            for _, name in ipairs({ "displaySTR", "getNextLevelString", "getInventoryTHAC0", "getInventoryDamage" }) do
+                local okC, value = pcall(_G[name])
+                table.insert(parts, name .. " -> " .. tostring(value))
+            end
+            id, currentID = savedId, savedCurrent
+            out("UI helper values for " .. T._nameOf(who) .. ": " .. string.gsub(table.concat(parts, "; "), "\n", " | "))
+            local ids, exact = T._selectedIds()
+            out(string.format("SELECT acting %s id %s; selected now: %s (full list available: %s); error: %s",
+                T._nameOf(who), tostring(who.m_id), table.concat(ids, ","), tostring(exact), tostring(T.selectError)))
+            local grey = {}
+            for slot = 0, 5 do table.insert(grey, tostring(BG5E_Portrait_Grey(slot))) end
+            out("PORTRAITS menu " .. tostring(BG5E.ui.portraitNote) .. "; greyed slots 0-5: " .. table.concat(grey, " "))
         end)
         try("sheets", function()
             for _, entry in ipairs(state.order) do

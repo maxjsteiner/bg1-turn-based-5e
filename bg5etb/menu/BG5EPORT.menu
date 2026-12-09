@@ -1,0 +1,60 @@
+menu
+{
+	name "BG5E_Portrait_Menu"
+	align right top
+	ignoreesc
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(0)"
+		area 11 14 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(1)"
+		area 11 106 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(2)"
+		area 11 198 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(3)"
+		area 11 290 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(4)"
+		area 11 382 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+
+	label
+	{
+		enabled "BG5E_Portrait_Grey(5)"
+		area 11 474 64 90
+		rectangle 0
+		rectangle opacity 150
+		ignoreEvents
+	}
+}

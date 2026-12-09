@@ -358,6 +358,10 @@ local function note(text)
     say(text)
     table.insert(BG5E.turn._log, text)
 end
+-- For the test log only; the player does not see it.
+local function diag(text)
+    table.insert(BG5E.turn._log, text)
+end
 
 local function statOf(sprite, id, default)
     local ok, value = pcall(EEex_Sprite_GetStat, sprite, id)
@@ -657,7 +661,17 @@ local function convertMonster(entry, sprite)
         convertedHp[entry.id] = true
         pcall(function()
             local hp = sprite.m_baseStats.m_hitPoints
-            if hp > block.hp then sprite.m_baseStats.m_hitPoints = block.hp end
+            -- The stat block's hit points, whether that is fewer or more than
+            -- the game gave it (Max, 2026-12-09: enemies get their 5e numbers).
+            if hp ~= block.hp and hp > 0 then
+                if hp < block.hp then
+                    pcall(function()
+                        local base = sprite.m_baseStats.m_maxHitPointsBase
+                        if base < block.hp then sprite.m_baseStats.m_maxHitPointsBase = block.hp end
+                    end)
+                end
+                sprite.m_baseStats.m_hitPoints = block.hp
+            end
             table.insert(BG5E.turn._log, string.format("RULES: %s uses the %s stat block (AC %d, +%d, %dd%d%+d, speed %d ft); hit points %d -> %d%s",
                 entry.name, block.srd, block.ac, block.hit, block.count, block.dice, block.bonus,
                 block.speed, hp, sprite.m_baseStats.m_hitPoints, block.note and (" (" .. block.note .. ")") or ""))
@@ -739,6 +753,7 @@ local function resolveAttack(attacker, target)
         attackBonus, abilityMod = attackerBlock.hit, 0
         weapon.count, weapon.dice, weapon.bonus = attackerBlock.count, attackerBlock.dice, attackerBlock.bonus
         if attackerBlock.ranged ~= nil then weapon.ranged = attackerBlock.ranged end
+        if attackerBlock.damageType then weapon.damageType = attackerBlock.damageType end
         source = " [" .. attackerBlock.srd .. "]"
     end
     if targetBlock then armorClass = targetBlock.ac end
@@ -830,7 +845,9 @@ local function resolveAttack(attacker, target)
     if damage > 0 then EEex_GameObject_ApplyEffect(target, {
         ["effectID"]     = 12, -- damage
         ["effectAmount"] = damage,
-        ["dwFlags"]      = 0,  -- crushing, normal
+        -- The damage type in the high word, so the game's own line names it
+        -- (piercing 16, slashing 256, bludgeoning 0).
+        ["dwFlags"]      = (({ piercing = 16, slashing = 256, acid = 1, cold = 2, lightning = 4, fire = 8, poison = 32, force = 64 })[weapon.damageType or ""] or 0) * 65536,
         ["targetType"]   = 2,
         ["durationType"] = 1,
         ["sourceID"]     = attacker.m_id,
@@ -999,6 +1016,44 @@ local function centreView(sprite)
     state.viewNote = ok and "ordered" or ("failed: " .. tostring(err))
 end
 
+-- Selection (Max, 2026-12-09): on a party member's turn that character
+-- alone is selected, so orders and the action bar belong to it. The
+-- selection from before the fight comes back when turn mode ends.
+BG5E.turn.selectActing = true
+local function selectedIds()
+    local ids = {}
+    local ok = pcall(function()
+        for _, id in ipairs(EEex_Sprite_GetAllSelectedIDs()) do table.insert(ids, id) end
+    end)
+    if not ok or #ids == 0 then
+        local okS, one = pcall(EEex_Sprite_GetSelected)
+        if okS and one then ids = { one.m_id } end
+        return ids, false
+    end
+    return ids, true
+end
+local function selectOnly(ids)
+    local ok, err = pcall(function()
+        local engine = EngineGlobals.g_pBaldurChitin.m_pObjectGame
+        engine:UnselectAll()
+        for _, id in ipairs(ids) do engine:SelectCharacter(id, false) end
+        engine:SelectToolbar()
+    end)
+    if not ok then BG5E.turn.selectError = tostring(err) end
+    return ok
+end
+local function selectActing(sprite, onlyIfSure)
+    if not BG5E.turn.selectActing or sideOf(sprite) ~= "party" then return end
+    local now, exact = selectedIds()
+    -- Without the full list we cannot tell a changed selection from an
+    -- unchanged one; then the selection is only set at the start of a turn.
+    if onlyIfSure and not exact then return end
+    if exact and #now == 1 and now[1] == sprite.m_id then return end
+    if not state.selectionBefore then state.selectionBefore = now end
+    if selectOnly({ sprite.m_id }) then state.selectedFor = sprite.m_id end
+end
+BG5E.turn._selectedIds = selectedIds
+
 local function beginTurn(sprite, previous)
     if state.mode == "timestop" then
         if previous then removeOurEffects(previous) end
@@ -1037,6 +1092,7 @@ local function beginTurn(sprite, previous)
     end)
 
     centreView(sprite)
+    selectActing(sprite)
 
     local ownEntry = entryOf(sprite)
     if ownEntry and ownEntry.down then
@@ -1259,6 +1315,10 @@ function BG5E.turn.stop()
             end
             state.partyAiWasOn = nil
         end)
+        if state.selectionBefore then
+            if #state.selectionBefore > 0 then selectOnly(state.selectionBefore) end
+            state.selectionBefore, state.selectedFor = nil, nil
+        end
         autoArmed = false
         for _, entry in ipairs(state.order) do entry.down = false end
         say("Turn-based mode off.")
@@ -1403,6 +1463,8 @@ function BG5E_Turn_Tick()
         -- Pause management. Time runs only while the acting creature has
         -- something to do (plus a short linger so arrows can land).
         if worldScreen == e:GetActiveEngine() then
+            -- Keep the acting party member the only one selected.
+            if sideOf(sprite) == "party" and not state.endAt then selectActing(sprite, true) end
             local wantPaused = false
             if state.mode == "hold" and BG5E.turn.autoPause and sideOf(sprite) == "party" then
                 local now = Infinity_GetClockTicks()
@@ -1435,7 +1497,7 @@ function BG5E_Turn_Tick()
             state.stop = { stage = 1, at = Infinity_GetClockTicks() + 700, x = x, y = y }
             state.stopPass = sprite.m_id
             giveOrder(sprite, string.format("MoveToPoint([%d.%d])", x, y))
-            note(string.format("STOP try 1 MoveToPoint to own position %d,%d; %s", x, y, pathText(sprite)))
+            diag(string.format("STOP try 1 MoveToPoint to own position %d,%d; %s", x, y, pathText(sprite)))
         end
         if state.stop and state.outOfMovement and Infinity_GetClockTicks() >= state.stop.at then
             local stop = state.stop
@@ -1443,19 +1505,19 @@ function BG5E_Turn_Tick()
             local recent = math.abs(x - (stop.px or x)) + math.abs(y - (stop.py or y))
             if stop.settling then
                 if recent <= 2 then
-                    note(string.format("STOP try %d worked: %d px after the order, standing still now; sequence %s; pass action id %s; %s",
+                    diag(string.format("STOP try %d worked: %d px after the order, standing still now; sequence %s; pass action id %s; %s",
                         stop.stage, moved, tostring(sprite.m_nSequence), tostring(state.stopPassSeen), pathText(sprite)))
                     pcall(standIdle, sprite)
                     state.stop, state.stopPass = nil, nil
                 elseif stop.stage == 1 then
-                    note(string.format("STOP try 1 failed (%d px in the last 0.3 s; pass action id %s). Try 2 JumpToPoint to own position.",
+                    diag(string.format("STOP try 1 failed (%d px in the last 0.3 s; pass action id %s). Try 2 JumpToPoint to own position.",
                         recent, tostring(state.stopPassSeen)))
                     state.stopPassSeen = nil
                     state.stopPass = sprite.m_id
                     giveOrder(sprite, string.format("JumpToPoint([%d.%d])", x, y))
                     state.stop = { stage = 2, at = Infinity_GetClockTicks() + 500, x = x, y = y }
                 else
-                    note(string.format("STOP try 2 failed (%d px in the last 0.3 s; pass action id %s). Falling back to the root.",
+                    diag(string.format("STOP try 2 failed (%d px in the last 0.3 s; pass action id %s). Falling back to the root.",
                         recent, tostring(state.stopPassSeen)))
                     state.rootFallback = true
                     state.lastPulse = 0

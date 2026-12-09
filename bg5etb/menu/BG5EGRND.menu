@@ -3,8 +3,9 @@ menu
 	name "BG5E_Ground_Menu"
 	ignoreesc
 
-	text
+	label
 	{
+		ignoreEvents
 		name "BG5E_Ground_Area"
 		enabled "BG5E_Ground_AreaOn()"
 		area 0 0 64 48
@@ -14,8 +15,9 @@ menu
 		scaleToClip
 	}
 
-	text
+	label
 	{
+		ignoreEvents
 		name "BG5E_Ground_Ring"
 		enabled "BG5E_Ground_RingOn()"
 		area 0 0 64 48
