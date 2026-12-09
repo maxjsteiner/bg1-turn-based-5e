@@ -520,6 +520,17 @@ local SCRIPT = {
             out(string.format("TEST three failures: dead=%s (want true); kill attempts %s; hit points %s",
                 tostring(sprite == nil or T._isDead(sprite)), tries,
                 tostring(sprite and sprite.m_baseStats.m_hitPoints)))
+            if sprite and not T._isDead(sprite) then
+                out("Still alive. General state " .. tostring(sprite.m_baseStats.m_generalState)
+                    .. "; timed effects (opcode/source/ticks left): " .. tostring(effectList(sprite)))
+                pcall(function()
+                    local all = {}
+                    EEex_Utility_IterateCPtrList(sprite.m_equipedEffectList, function(effect)
+                        table.insert(all, effect.m_effectId .. "/" .. effect.m_sourceRes:get())
+                    end)
+                    out("Equipped effects (opcode/source): " .. table.concat(all, " "))
+                end)
+            end
             -- 11. With every hostile dead the mode must end at the next turn change.
             local killed = 0
             for _, entry in ipairs(T._state.order) do

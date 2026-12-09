@@ -166,7 +166,25 @@ function BG5E.rules.armorClass(sprite, dexMod)
     local shield, shieldEnch, extras, bracers = 0, 0, 0, false
     for _, item in ipairs(worn) do
         local d = item.data
-        if d.type == 2 and d.base >= 0 then
+        local prefix = string.upper(string.sub(item.name, 1, 4))
+        if d.type == 2 and prefix == "CLCK" then
+            -- A robe: no armour. One that sets an armour class works like
+            -- Mage Armor (a robe setting 5 in the old rules gives 15 + Dex).
+            if d.base >= 0 and d.base < 10 then
+                base, dexCap, armourName = 10 + (10 - d.base), nil, "robe"
+            else
+                armourName = "robe"
+            end
+        elseif d.type == 2 and prefix == "LEAT" and d.base >= 0 then
+            -- Leather family is always light armour, whatever value it sets.
+            local ench = math.max(0, math.min(3, d.ench))
+            if d.base + ench >= 8 then
+                base, dexCap, armourName, armourEnch = 11, nil, "leather", ench
+            else
+                base, dexCap, armourName = 12, nil, "studded leather"
+                armourEnch = math.max(ench, math.min(3, 7 - d.base))
+            end
+        elseif d.type == 2 and d.base >= 0 then
             local ench = math.max(0, math.min(3, d.ench))
             local natural = d.base + ench -- the 2e value of the non-magical armour
             armourEnch = ench

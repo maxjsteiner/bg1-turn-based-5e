@@ -535,6 +535,16 @@ local function healthTick()
                 -- a hit point floor still running would block the first try.
                 if entry.killAt and clock >= entry.killAt then
                     entry.killTries = (entry.killTries or 0) + 1
+                    if entry.killTries >= 3 then
+                        -- Something else keeps this creature alive (a floor
+                        -- or protection not of our making): force it.
+                        pcall(function() sprite.m_baseStats.m_hitPoints = 0 end)
+                        pcall(EEex_GameObject_ApplyEffect, sprite, {
+                            ["effectID"] = 12, ["effectAmount"] = 1, ["dwFlags"] = 0,
+                            ["targetType"] = 2, ["durationType"] = 1,
+                            ["sourceID"] = sprite.m_id, ["sourceTarget"] = sprite.m_id,
+                        })
+                    end
                     killNow(sprite)
                 end
             else
