@@ -866,6 +866,24 @@ local function stopWalk(sprite)
     giveOrder(sprite, string.format("MoveToPoint([%d.%d])", sprite.m_pos.x, sprite.m_pos.y))
 end
 
+-- Where an attacker should walk to hit `target`: a spot just inside reach,
+-- on the attacker's side of the target (the target's own spot is taken, and
+-- the engine does not walk into it). `turn` swings the spot round the
+-- target by that many degrees, to try another side when the first is taken.
+local function approachOrder(sprite, target, turn)
+    local dx = (sprite.m_pos.x - target.m_pos.x) / PX_PER_FOOT_X
+    local dy = (sprite.m_pos.y - target.m_pos.y) / PX_PER_FOOT_Y
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length < 0.01 then dx, dy, length = 1, 0, 1 end
+    local angle = math.rad(turn or 0)
+    local ux, uy = dx / length, dy / length
+    ux, uy = ux * math.cos(angle) - uy * math.sin(angle), ux * math.sin(angle) + uy * math.cos(angle)
+    local feet = math.max(1.5, reachFeet(sprite, target) - 1)
+    giveOrder(sprite, string.format("MoveToPoint([%d.%d])",
+        math.floor(target.m_pos.x + ux * feet * PX_PER_FOOT_X + 0.5),
+        math.floor(target.m_pos.y + uy * feet * PX_PER_FOOT_Y + 0.5)))
+end
+
 local function startEnemyTurn(sprite)
     local target = nearestOfSide(sprite, "party")
     if not target then
@@ -874,7 +892,8 @@ local function startEnemyTurn(sprite)
     end
     local result = wantAttack(sprite, target)
     if result == "pending" then
-        giveOrder(sprite, string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y))
+        state.stallTries = 0
+        approachOrder(sprite, target, 0)
     else
         afterEnemyAttack(result)
     end
@@ -919,6 +938,11 @@ local function combatTick(sprite)
             local x, y = sprite.m_pos.x, sprite.m_pos.y
             if state.stallX ~= x or state.stallY ~= y or state.stallId ~= sprite.m_id then
                 state.stallX, state.stallY, state.stallId, state.stallAt = x, y, sprite.m_id, clock
+            elseif clock - state.stallAt > 1000 and (state.stallTries or 0) < 2 and not state.outOfMovement then
+                -- Try the spot on another side of the target first.
+                state.stallAt = clock
+                state.stallTries = (state.stallTries or 0) + 1
+                approachOrder(sprite, target, state.stallTries == 1 and 60 or -60)
             elseif clock - state.stallAt > 1000 then
                 state.stallAt = clock
                 note(string.format("%s is blocked and cannot reach %s this turn (%.0f ft away, reach %.1f ft).",
