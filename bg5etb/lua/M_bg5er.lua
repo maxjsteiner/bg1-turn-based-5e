@@ -392,6 +392,14 @@ function BG5E.rules.weapon(sprite)
     end)
     local kind, source = weaponKind(name, data, thrown), name
     local hitItems = { name }
+    -- A launcher's own bonus beyond its enchantment (the Composite Longbow's
+    -- +1 to hit and +2 damage, BG1 values kept): not magic, added on top.
+    local function ownBonus(d)
+        local e = math.max(0, d.ench or 0)
+        return math.max(0, (d.hit or 0) - e), math.max(0, (d.dmg or 0) - e)
+    end
+    local extraHit, extraDamage = 0, 0
+    if LAUNCHER_TYPES[data.type] then extraHit, extraDamage = ownBonus(data) end
     if AMMO_TYPES[data.type] then
         -- The slot in use is the ammunition; the launcher is a weapon slot.
         for launcherSlot = 35, 38 do
@@ -402,15 +410,17 @@ function BG5E.rules.weapon(sprite)
                 magic = math.min(3, magic + math.max(0, launcher.ench or 0))
                 source = launcherName .. " with " .. name
                 table.insert(hitItems, launcherName)
+                extraHit, extraDamage = ownBonus(launcher)
                 break
             end
         end
     end
     if not kind then return nil end
     return { name = kind[1], count = kind[2], dice = kind[3], finesse = kind.finesse or false,
-        ranged = kind.ranged or false, magic = magic, hitItems = hitItems, damageType = BG5E.rules.damageType(data.dtype),
-        detail = string.format("%s (%s, category %d): %dd%d, magic +%d%s", kind[1], source, data.type,
-            kind[2], kind[3], magic, kind.finesse and ", finesse" or "") }
+        ranged = kind.ranged or false, magic = magic, extraHit = extraHit, extraDamage = extraDamage, hitItems = hitItems, damageType = BG5E.rules.damageType(data.dtype),
+        detail = string.format("%s (%s, category %d): %dd%d, magic +%d%s%s", kind[1], source, data.type,
+            kind[2], kind[3], magic, kind.finesse and ", finesse" or "",
+            (extraHit ~= 0 or extraDamage ~= 0) and string.format(", own bonus %+d to hit and %+d damage", extraHit, extraDamage) or "") }
 end
 
 -- Saving throw bonuses and damage resistances from worn items (item plan,
@@ -912,9 +922,9 @@ function BG5E.rules.character(sprite)
         if weapon.ranged and not weapon.finesse then mod = sheet.mods.dex
         elseif weapon.finesse then mod = math.max(sheet.mods.str, sheet.mods.dex) end
         sheet.weaponName = weapon.name
-        sheet.weaponAttack = sheet.proficiency + mod + weapon.magic + (sheet.itemAttack or 0)
+        sheet.weaponAttack = sheet.proficiency + mod + weapon.magic + (weapon.extraHit or 0) + (sheet.itemAttack or 0)
             + (weapon.ranged and (sheet.itemRanged or 0) or 0)
-        local bonus = mod + weapon.magic + (sheet.itemDamage or 0)
+        local bonus = mod + weapon.magic + (weapon.extraDamage or 0) + (sheet.itemDamage or 0)
         sheet.weaponDamage = string.format("%dd%d%s %s", weapon.count, weapon.dice,
             bonus ~= 0 and string.format("%+d", bonus) or "", weapon.damageType or "")
         local okX, extra = pcall(BG5E.rules.onHitText, weapon.hitItems)
@@ -1034,6 +1044,12 @@ function BG5E.rules.itemText(resref)
                 #traits > 0 and (", " .. table.concat(traits, ", ")) or ""))
             if resref == "AX1H04" or resref == "AX1H05" or resref == "AX1H18" then table.insert(lines, "Thrown, it counts as a handaxe: 1d6.") end
             if ench > 0 then table.insert(lines, string.format("Magic weapon: +%d to attack and damage rolls.", ench)) end
+            if LAUNCHER_TYPES[d.type] then
+                local h, g = math.max(0, (d.hit or 0) - ench), math.max(0, (d.dmg or 0) - ench)
+                if h > 0 or g > 0 then
+                    table.insert(lines, string.format("Its strong draw gives %+d to attack rolls and %+d to damage (not magic).", h, g))
+                end
+            end
         elseif d.type == 12 then
             table.insert(lines, string.format("Shield: +%d to Armor Class.", 2 + ench))
         elseif d.type == 2 and prefix == "CLCK" then

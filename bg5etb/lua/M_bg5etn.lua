@@ -701,7 +701,8 @@ local function resolveAttack(attacker, target)
             elseif five.finesse then abilityMod = math.max(str, dex)
             else abilityMod = weapon.ranged and dex or str end
             magic = five.magic
-            weapon.bonus = magic + (attackerSheet and attackerSheet.itemDamage or 0)
+            weapon.bonus = magic + (five.extraDamage or 0) + (attackerSheet and attackerSheet.itemDamage or 0)
+            magic = magic + (five.extraHit or 0) -- counted with the weapon's bonus to hit
             weapon.damageType = five.damageType
             weapon.hitItems = five.hitItems
             weapon.info = (weapon.info or "") .. "; 5e: " .. five.detail

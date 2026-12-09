@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.62~
+VERSION ~0.0.63~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -57,10 +57,14 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
     SET bg5e_sd = 0  SET bg5e_sw = 0  SET bg5e_sp = 0  SET bg5e_sb = 0  SET bg5e_ss = 0
     SET bg5e_res = 0
     SET bg5e_dtype = 0
+    SET bg5e_ahit = 0
+    SET bg5e_admg = 0
     READ_LONG  0x64 bg5e_ab_off2
     READ_SHORT 0x68 bg5e_ab_cnt2
     PATCH_IF (bg5e_ab_cnt2 > 0 AND bg5e_ab_off2 + 0x38 <= SOURCE_SIZE) BEGIN
       READ_SHORT (bg5e_ab_off2 + 0x1c) bg5e_dtype
+      READ_SSHORT (bg5e_ab_off2 + 0x14) bg5e_ahit
+      READ_SSHORT (bg5e_ab_off2 + 0x1a) bg5e_admg
     END
     FOR (bg5e_i = 0; bg5e_i < bg5e_fx_cnt; ++bg5e_i) BEGIN
       SET bg5e_o = bg5e_fx_off + (bg5e_fx_idx + bg5e_i) * 0x30
@@ -110,7 +114,7 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
 ~
     END
     PATCH_IF (bg5e_found = 1 OR bg5e_type = 2 OR bg5e_type = 12 OR bg5e_ench > 0 OR bg5e_type = 5 OR bg5e_type = 14 OR bg5e_type = 31 OR (bg5e_type >= 15 AND bg5e_type <= 30) OR bg5e_type = 44 OR bg5e_type = 57 OR bg5e_type = 69) BEGIN
-      SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%, %bg5e_nameref%)
+      SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%, %bg5e_nameref%, %bg5e_ahit%, %bg5e_admg%)
 ~
     END
     // Extra damage a weapon or missile deals on a hit: damage effects
@@ -153,10 +157,11 @@ BG5E.itemFxData = {}
 -- Name string numbers of the items (identified name), for the screens.
 BG5E.itemNameRef = {}
 function BG5E.n(name, nameRef) BG5E.itemNameRef[string.upper(name)] = nameRef end
-function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype, nameRef)
+function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype, nameRef, hit, dmg)
     BG5E.itemNameRef[string.upper(name)] = nameRef
     BG5E.itemData[string.upper(name)] = { type = itemType, ench = ench, base = base, bonus = bonus,
-        prof = prof or 0, twoHanded = (math.floor((flags or 0) / 2) % 2) == 1, dtype = dtype or 0 }
+        prof = prof or 0, twoHanded = (math.floor((flags or 0) / 2) % 2) == 1, dtype = dtype or 0,
+        hit = hit or 0, dmg = dmg or 0 }
 end
 -- Extra damage on a hit: engine damage type (high word of the damage
 -- effect), fixed amount, dice, chance bounds, old saving throw type.
