@@ -735,6 +735,16 @@ local function resolveAttack(attacker, target)
     state.idleId = attacker.m_id
     state.sampleAt = Infinity_GetClockTicks() + 250
 
+    -- Weapons that are better against this kind of creature.
+    local typeBonus, typeText = 0, ""
+    if weapon.hitItems and BG5E.rules and BG5E.rules.typeBonus then
+        local okT, bonus, text = pcall(BG5E.rules.typeBonus, weapon.hitItems, target)
+        if okT and bonus > 0 then
+            typeBonus, typeText = bonus, text
+            attackBonus = attackBonus + bonus
+            weapon.info = (weapon.info or "") .. "; " .. text
+        end
+    end
     local roll = math.random(1, 20)
     if BG5E.turn._forceRoll then
         roll = BG5E.turn._forceRoll
@@ -763,7 +773,7 @@ local function resolveAttack(attacker, target)
     end
 
     local diceCount = weapon.count * (roll == 20 and 2 or 1)
-    local damage = weapon.bonus + abilityMod
+    local damage = weapon.bonus + abilityMod + typeBonus
     for _ = 1, diceCount do damage = damage + math.random(1, weapon.dice) end
     if damage < 1 then damage = 1 end
     -- Resistance from the target's worn items halves the damage.
@@ -775,8 +785,17 @@ local function resolveAttack(attacker, target)
     -- Extra damage of the weapon itself (fire, cold and so on).
     local extraNote = ""
     if weapon.hitItems and BG5E.rules and BG5E.rules.onHitDamage then
-        local okX, extra, text = pcall(BG5E.rules.onHitDamage, weapon.hitItems, target, roll == 20)
-        if okX and extra > 0 then damage, extraNote = damage + extra, ", plus " .. text end
+        local okX, extra, text, conditions = pcall(BG5E.rules.onHitDamage, weapon.hitItems, target, roll == 20)
+        if okX then
+            damage = damage + extra
+            if text ~= "" then extraNote = ", plus " .. text end
+            if conditions and conditions.stun and targetEntry then
+                targetEntry.stun, targetEntry.stunDc = conditions.stun, conditions.dc
+            end
+        else
+            extraNote = ", extra effects failed: " .. tostring(extra)
+        end
+        if typeText ~= "" then extraNote = ", " .. typeText .. extraNote end
     end
 
     local dropped = false
@@ -1010,6 +1029,27 @@ local function beginTurn(sprite, previous)
         say(string.format("Turn: %s is unconscious.", nameOf(sprite)))
         deathSave(sprite, ownEntry)
         state.endAt = Infinity_GetClockTicks() + 2000
+        return
+    end
+
+    if ownEntry and (ownEntry.stun or 0) > 0 then
+        -- Stunned (5e): the turn is lost. A new saving throw at each of its
+        -- turns ends the stun early; it ends anyway when its turns run out.
+        ownEntry.stun = ownEntry.stun - 1
+        local passed, total = false, 0
+        if BG5E.rules and BG5E.rules.savingThrow then
+            local okS, ok2, _, sum = pcall(BG5E.rules.savingThrow, sprite, "con", ownEntry.stunDc or 13)
+            if okS then passed, total = ok2, sum end
+        end
+        if passed or ownEntry.stun <= 0 then
+            ownEntry.stun = nil
+            note(string.format("Turn: %s is stunned and loses this turn; the stun ends now%s.", nameOf(sprite),
+                passed and string.format(" (Con save %d)", total) or ""))
+        else
+            note(string.format("Turn: %s is stunned and loses this turn (Con save %d failed, %d more).",
+                nameOf(sprite), total, ownEntry.stun))
+        end
+        state.endAt = Infinity_GetClockTicks() + 1500
         return
     end
 

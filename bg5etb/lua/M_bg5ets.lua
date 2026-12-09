@@ -236,6 +236,18 @@ local SCRIPT = {
             out(string.format("ITEMS: %d items with armour, weapon or magic data; %s; %s; %s; %s; %s; %s", count,
                 show("LEAT01"), show("CHAN01"), show("PLAT01"), show("PLAT04"), show("SHLD04"), show("RING06")))
         end)
+        try("on-hit rules", function()
+            -- Dry run of the on-hit rules against the acting creature
+            -- (nothing is applied): saves, poison, stun, creature types.
+            local who = acting()
+            local total, text, conditions = BG5E.rules.onHitDamage({ "AROW08", "MISC75", "DART03", "BULL08", "SW1H24" }, who, false)
+            out(string.format("ONHIT dry run on %s: total %d; %s; stun %s", BG5E.turn._nameOf(who), total, text,
+                tostring(conditions and conditions.stun)))
+            local t = who.m_typeAI
+            out(string.format("ONHIT type of %s: general %s race %s class %s; Burning Earth bonus %s; sheet text: %s",
+                BG5E.turn._nameOf(who), tostring(t.m_General), tostring(t.m_Race), tostring(t.m_Class),
+                tostring((BG5E.rules.typeBonus({ "SW1H24" }, who))), BG5E.rules.onHitText({ "MISC75", "SW1H24" })))
+        end)
         try("character screen", function()
             out(string.format("UI: wrappers installed %s time(s); updateAttrTable is a %s, getStat is a %s, uiStrings.THAC0_LABEL = %s; last error: %s",
                 tostring(BG5E.ui.installs), type(updateAttrTable), type(getStat),

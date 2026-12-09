@@ -449,28 +449,132 @@ local HIT_TYPE = { [0] = "bludgeoning", [1] = "acid", [2] = "cold", [4] = "light
 -- Cursed or odd items whose damage effect is not a plain bonus; they get
 -- hand-written rules later (SW1H19 The Vampire's Revenge).
 local HIT_SKIP = { SW1H19 = true }
+-- Hand-written on-hit rules for the BG1 weapons whose effect is more than
+-- plain extra damage (read from the game files 2026-12-08). All numbers that
+-- are not in the game files are MY CHOICE, to be reviewed:
+--   poison: Constitution save or poison damage at once (Dagger of Venom as
+--     in the SRD: DC 15, 2d10; the others DC 13)
+--   stun: Constitution save or lose turns (Stupefier 10% of hits, 1 turn;
+--     Dart of Stunning up to 7 turns, new save at each of its turns)
+--   Arrow of Slaying (ogre mages): Constitution save DC 17, 6d10 extra
+--     piercing, half on a success (SRD Arrow of Slaying)
+local ITEM_SPECIAL = {
+    MISC75 = { poison = { 2, 10 }, dc = 15 },
+    AROW05 = { poison = { 2, 10 }, dc = 13 },
+    BOLT04 = { poison = { 2, 10 }, dc = 13 },
+    DART04 = { poison = { 1, 10 }, dc = 13 },
+    BLUN41 = { stun = 1, chance = 10, dc = 13 },
+    DART03 = { stun = 7, dc = 13 },
+    AROW03 = { slay = { "m_Class", 126 }, dice = { 6, 10 }, dc = 17 },
+}
+-- Weapons that are better against some creatures: the extra applies to the
+-- attack roll and to the damage (BG1 values: Werebane +1, +4 against
+-- lycanthropes = 3 more). Field of the creature's type, wanted value, bonus.
+local VS_TYPE = {
+    DAGG09 = { { "m_Race", 122, 3, "lycanthropes" } },
+    HAMM04 = { { "m_General", 5, 3, "giants" } },
+    SW1H03 = { { "m_Race", 122, 2, "lycanthropes" }, { "m_Race", 106, 2, "doppelgangers" } },
+    SW1H18 = { { "m_Race", 122, 4, "lycanthropes" } },
+    SW1H24 = { { "m_General", 4, 3, "undead" }, { "m_Class", 146, 2, "winter wolves" },
+               { "m_Race", 122, 1, "lycanthropes" }, { "m_Race", 129, 1, "trolls" } },
+    SW1H79 = { { "m_General", 4, 2, "undead" } },
+}
+local function typeIs(target, field, value)
+    local ok, found = pcall(function() return target.m_typeAI[field] end)
+    return ok and found == value
+end
+-- Returns the bonus against this target and a few words for the log.
+function BG5E.rules.typeBonus(names, target)
+    local best, text = 0, ""
+    for _, name in ipairs(names or {}) do
+        for _, rule in ipairs(VS_TYPE[name] or {}) do
+            if rule[3] > best and typeIs(target, rule[1], rule[2]) then
+                best, text = rule[3], string.format("%+d against %s", rule[3], rule[4])
+            end
+        end
+    end
+    return best, text
+end
+
+local function rollDice(count, sides)
+    local total = 0
+    for _ = 1, count do total = total + math.random(1, sides) end
+    return total
+end
+
+-- Extra effects with an old saving throw keep a save: Dexterity against
+-- fire, cold, lightning and acid, Constitution otherwise, DC 13 (my choice);
+-- a success means no extra damage, as in BG1. Arrow of Detonation is a small
+-- fireball: DC 15, half on a success (only the creature hit for now).
+-- Returns the total extra damage, a description, and a table of conditions
+-- for the combat code ({ stun = turns, dc = n } or nil).
+BG5E.rules.itemSaveDc = 13
 function BG5E.rules.onHitDamage(names, target, critical)
-    local total, parts = 0, {}
-    if type(BG5E.itemHitData) ~= "table" then return 0, "" end
+    local total, parts, conditions = 0, {}, nil
+    if type(BG5E.itemHitData) ~= "table" then return 0, "", nil end
+    local function save(ability, dc)
+        if not target then return false, 0 end
+        local ok, passed, roll, sum = pcall(BG5E.rules.savingThrow, target, ability, dc)
+        if not ok then return false, 0 end
+        return passed, sum
+    end
+    local function deal(amount, kind, label)
+        local resisted = false
+        if amount > 0 and target then amount, resisted = BG5E.rules.resistDamage(target, amount, kind, false) end
+        if amount > 0 then
+            total = total + amount
+            table.insert(parts, string.format("%d %s%s%s", amount, kind, resisted and " (halved)" or "", label or ""))
+        end
+    end
     for _, name in ipairs(names or {}) do
         for _, hit in ipairs((not HIT_SKIP[name]) and BG5E.itemHitData[name] or {}) do
             local kind = HIT_TYPE[hit.dmg]
             local chance = math.min(100, hit.high - hit.low + 1)
-            if kind and hit.save == 0 and (chance >= 100 or math.random(1, 100) <= chance) then
-                local amount = hit.fixed
-                for _ = 1, hit.count * (critical and 2 or 1) do
-                    if hit.sides > 0 then amount = amount + math.random(1, hit.sides) end
-                end
-                local resisted = false
-                if amount > 0 and target then amount, resisted = BG5E.rules.resistDamage(target, amount, kind, false) end
-                if amount > 0 then
-                    total = total + amount
-                    table.insert(parts, string.format("%d %s%s", amount, kind, resisted and " (halved)" or ""))
+            if kind and (chance >= 100 or math.random(1, 100) <= chance) then
+                local amount = hit.fixed + rollDice(hit.count * (critical and 2 or 1), math.max(1, hit.sides))
+                if hit.count == 0 or hit.sides == 0 then amount = hit.fixed end
+                if hit.save == 0 then
+                    deal(amount, kind)
+                else
+                    local elemental = kind == "fire" or kind == "cold" or kind == "lightning" or kind == "acid"
+                    local dc = name == "AROW06" and 15 or BG5E.rules.itemSaveDc
+                    local passed, sum = save(elemental and "dex" or "con", dc)
+                    local label = string.format(" (%s save %d vs DC %d %s)", elemental and "Dex" or "Con", sum, dc,
+                        passed and "made" or "failed")
+                    if not passed then deal(amount, kind, label)
+                    elseif name == "AROW06" then deal(math.floor(amount / 2), kind, label)
+                    else table.insert(parts, "no extra " .. kind .. label) end
                 end
             end
         end
+        local special = ITEM_SPECIAL[name]
+        if special and target then
+            if special.poison then
+                local passed, sum = save("con", special.dc)
+                local label = string.format(" (Con save %d vs DC %d %s)", sum, special.dc, passed and "made" or "failed")
+                if passed then table.insert(parts, "poison resisted" .. label)
+                else deal(rollDice(special.poison[1] * (critical and 2 or 1), special.poison[2]), "poison", label) end
+            end
+            if special.stun and (not special.chance or math.random(1, 100) <= special.chance) then
+                local passed, sum = save("con", special.dc)
+                if passed then
+                    table.insert(parts, string.format("stun resisted (Con save %d vs DC %d)", sum, special.dc))
+                else
+                    conditions = conditions or {}
+                    conditions.stun, conditions.dc = special.stun, special.dc
+                    table.insert(parts, string.format("STUNNED for up to %d turn(s) (Con save %d vs DC %d failed)",
+                        special.stun, sum, special.dc))
+                end
+            end
+            if special.slay and typeIs(target, special.slay[1], special.slay[2]) then
+                local passed, sum = save("con", special.dc)
+                local amount = rollDice(special.dice[1], special.dice[2])
+                deal(passed and math.floor(amount / 2) or amount, "piercing",
+                    string.format(" (slaying; Con save %d vs DC %d %s)", sum, special.dc, passed and "made, half" or "failed"))
+            end
+        end
     end
-    return total, table.concat(parts, " + ")
+    return total, table.concat(parts, " + "), conditions
 end
 
 -- The same extra damage as text for the character screen ("1 fire").
@@ -480,13 +584,31 @@ function BG5E.rules.onHitText(names)
     for _, name in ipairs(names or {}) do
         for _, hit in ipairs((not HIT_SKIP[name]) and BG5E.itemHitData[name] or {}) do
             local kind = HIT_TYPE[hit.dmg]
-            if kind and hit.save == 0 then
+            if kind then
                 local amount = ""
                 if hit.count > 0 and hit.sides > 0 then amount = hit.count .. "d" .. hit.sides end
                 if hit.fixed ~= 0 then amount = amount .. (amount ~= "" and string.format("%+d", hit.fixed) or tostring(hit.fixed)) end
                 local chance = math.min(100, hit.high - hit.low + 1)
-                table.insert(parts, amount .. " " .. kind .. (chance < 100 and string.format(" (%d%% of hits)", chance) or ""))
+                table.insert(parts, amount .. " " .. kind .. (chance < 100 and string.format(" (%d%% of hits)", chance) or "")
+                    .. (hit.save ~= 0 and string.format(" (save DC %d)", name == "AROW06" and 15 or BG5E.rules.itemSaveDc) or ""))
             end
+        end
+    end
+    for _, name in ipairs(names or {}) do
+        local special = ITEM_SPECIAL[name]
+        if special and special.poison then
+            table.insert(parts, string.format("%dd%d poison (Con save DC %d)", special.poison[1], special.poison[2], special.dc))
+        end
+        if special and special.stun then
+            table.insert(parts, string.format("stun %d turn(s)%s (Con save DC %d)", special.stun,
+                special.chance and string.format(", %d%% of hits", special.chance) or "", special.dc))
+        end
+        if special and special.slay then
+            table.insert(parts, string.format("%dd%d against its chosen creature (Con save DC %d for half)",
+                special.dice[1], special.dice[2], special.dc))
+        end
+        for _, rule in ipairs(VS_TYPE[name] or {}) do
+            table.insert(parts, string.format("%+d to hit and damage against %s", rule[3], rule[4]))
         end
     end
     return table.concat(parts, " + ")
