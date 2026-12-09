@@ -350,6 +350,19 @@ local SCRIPT = {
     function()
         local after = try("read effect", function() return testEffectTicksLeft(ctx.me) end)
         out(string.format("TEST round tick at end of turn: %s -> %s ticks (want a drop of 90)", tostring(ctx.before), tostring(after)))
+        -- 6b. Knock one waiting party member to 0 hit points, so the turns
+        -- that follow show its death saving throw (forced to a failure).
+        try("knock down", function()
+            for _, entry in ipairs(T._state.order) do
+                local sprite = EEex_GameObject_Get(entry.id)
+                if sprite and entry.id ~= ctx.me.m_id and T._sideOf(sprite) == "party" then
+                    ctx.downId = entry.id
+                    T._forceSave = 7
+                    T._knock(sprite, "self-test")
+                    break
+                end
+            end
+        end)
         ctx.turns = 0
         return 0
     end,
@@ -376,6 +389,18 @@ local SCRIPT = {
     function()
         local final = try("read effect", function() return testEffectTicksLeft(ctx.me) end)
         out("Test effect after the others' turns: " .. tostring(final) .. " ticks (want unchanged since the end of " .. tostring(ctx.myName) .. "'s turn)")
+        try("downed creature", function()
+            if ctx.downId then
+                local sprite = EEex_GameObject_Get(ctx.downId)
+                for _, entry in ipairs(T._state.order) do
+                    if entry.id == ctx.downId then
+                        out(string.format("TEST 0 hit points: %s down=%s, successes %s, failures %s, hit points %s, animation sequence %s",
+                            entry.name, tostring(entry.down), tostring(entry.saves), tostring(entry.fails),
+                            tostring(sprite.m_baseStats.m_hitPoints), tostring(sprite.m_nSequence)))
+                    end
+                end
+            end
+        end)
         T.stop()
         out("Self-test finished.")
         return "abort"

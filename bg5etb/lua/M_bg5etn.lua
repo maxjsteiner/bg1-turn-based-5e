@@ -52,6 +52,8 @@ BG5E.turn.pauseHeld = true -- also suspend held creatures (opcode 165)
 BG5E.turn.lingerMs = 1000 -- keep running this long after an order finishes
 
 local TAG = "BG5ETRN"
+local autoArmed, autoCheckAt = true, 0 -- automatic start, see autoStartTick
+local livingHostiles -- defined with the automatic start
 local VISION_TAG = "BG5EVIS"
 local OUR_TAGS = { [TAG] = true, [VISION_TAG] = true }
 local TURN_SECONDS = 600 -- long enough that a turn never times out by itself
@@ -319,7 +321,7 @@ local function holdOthers(actingId)
                 if not entry.held then clearAllActions(other) end
                 entry.held = true
                 cancelCurrentAction(other, false)
-                standIdle(other)
+                if not entry.down then standIdle(other) end
             end
         end
     end
@@ -407,6 +409,110 @@ end
 
 -- The 5e stat block for a creature, if the rules table knows it. Party members
 -- always use their own character numbers.
+-- ---------------------------------------------------------------------------
+-- 0 hit points (Max's choice, 2026-12-08): the 5e rule. A party member who
+-- would drop to 0 falls unconscious instead (the engine keeps it at 1 hit
+-- point, standing in for 0), rolls a death saving throw on each of its turns,
+-- and gets up when healed. Three failures: dead. Three successes: stable.
+-- ---------------------------------------------------------------------------
+BG5E.turn.deathSaves = true
+local SEQ_NOTE_DOWN = "down"
+
+local function entryOf(sprite)
+    for _, entry in ipairs(state.order or {}) do
+        if entry.id == sprite.m_id then return entry end
+    end
+    return nil
+end
+
+-- Unconscious for two seconds (opcode 39, Sleep); renewed by the pulse.
+local function applyUnconscious(sprite)
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 39,
+        ["dwFlags"]      = 0,
+        ["targetType"]   = 1,
+        ["durationType"] = 0,
+        ["duration"]     = 2,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
+        ["m_sourceRes"]  = TAG,
+    })
+end
+
+local function knockDown(sprite, why)
+    local entry = entryOf(sprite)
+    if not entry or entry.down then return end
+    entry.down, entry.saves, entry.fails, entry.stable = true, 0, 0, false
+    pcall(function() sprite.m_baseStats.m_hitPoints = 1 end)
+    clearAllActions(sprite)
+    applyUnconscious(sprite)
+    state.lastPulse = 0
+    note(string.format("DOWN: %s drops to 0 hit points and falls unconscious%s.",
+        nameOf(sprite), why and (" (" .. why .. ")") or ""))
+end
+
+local function getUp(sprite, entry, why)
+    entry.down, entry.stable = false, false
+    note(string.format("UP: %s is conscious again (%s).", nameOf(sprite), why))
+end
+
+local function addDeathFailures(sprite, entry, count, why)
+    entry.fails = (entry.fails or 0) + count
+    entry.stable = false
+    note(string.format("DEATH SAVE: %s takes %d failure%s (%s): %d of 3.",
+        nameOf(sprite), count, count == 1 and "" or "s", why, math.min(entry.fails, 3)))
+    if entry.fails >= 3 then
+        entry.down, entry.dead = false, true
+        note(string.format("DEAD: %s has died.", nameOf(sprite)))
+        pcall(EEex_GameObject_ApplyEffect, sprite, {
+            ["effectID"]     = 13, -- kill target
+            ["dwFlags"]      = 4,  -- normal death
+            ["targetType"]   = 2,
+            ["durationType"] = 1,
+            ["sourceID"]     = sprite.m_id,
+            ["sourceTarget"] = sprite.m_id,
+        })
+    end
+end
+
+-- The death saving throw at the start of a downed creature's turn.
+local function deathSave(sprite, entry)
+    if entry.stable then
+        note(string.format("%s is unconscious but stable.", nameOf(sprite)))
+        return
+    end
+    local roll = math.random(1, 20)
+    if BG5E.turn._forceSave then roll, BG5E.turn._forceSave = BG5E.turn._forceSave, nil end
+    if roll == 20 then
+        pcall(function() sprite.m_baseStats.m_hitPoints = 1 end)
+        getUp(sprite, entry, "natural 20 on the death save, back at 1 hit point")
+    elseif roll == 1 then
+        addDeathFailures(sprite, entry, 2, "natural 1 on the death save")
+    elseif roll >= 10 then
+        entry.saves = (entry.saves or 0) + 1
+        note(string.format("DEATH SAVE: %s rolls %d: success %d of 3.", nameOf(sprite), roll, entry.saves))
+        if entry.saves >= 3 then
+            entry.stable = true
+            note(string.format("%s is stable.", nameOf(sprite)))
+        end
+    else
+        addDeathFailures(sprite, entry, 1, "rolled " .. roll .. " on the death save")
+    end
+end
+
+-- Healing (a spell or potion through the engine) brings a downed creature back.
+local function checkRevived()
+    for _, entry in ipairs(state.order or {}) do
+        if entry.down then
+            local sprite = EEex_GameObject_Get(entry.id)
+            if sprite and EEex_GameObject_IsSprite(sprite) then
+                local ok, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
+                if ok and hp > 1 then getUp(sprite, entry, "healed to " .. hp .. " hit points") end
+            end
+        end
+    end
+end
+
 local convertedHp = {}
 local function monsterOf(sprite)
     if not (BG5E.rules and BG5E.rules.monsterFor) then return nil end
@@ -464,12 +570,37 @@ local function resolveAttack(attacker, target)
         return false
     end
 
+    local targetEntry = entryOf(target)
+    if targetEntry and targetEntry.down then
+        -- A hit on an unconscious creature is a failed death save; from
+        -- within 5 ft it is a critical hit and counts as two.
+        local close = feetBetween(attacker, target) <= MELEE_REACH_FEET
+        note(header .. ": hit on an unconscious creature")
+        addDeathFailures(target, targetEntry, close and 2 or 1, close and "hit from within 5 ft" or "hit while down")
+        return true
+    end
+
     local diceCount = weapon.count * (roll == 20 and 2 or 1)
     local damage = weapon.bonus + abilityMod
     for _ = 1, diceCount do damage = damage + math.random(1, weapon.dice) end
     if damage < 1 then damage = 1 end
 
-    EEex_GameObject_ApplyEffect(target, {
+    local dropped = false
+    if BG5E.turn.deathSaves and sideOf(target) == "party" and targetEntry then
+        local okNow, hpNow = pcall(function() return target.m_baseStats.m_hitPoints end)
+        if okNow and damage >= hpNow then
+            local okMax, hpMax = pcall(EEex_Sprite_GetStat, target, 1)
+            if okMax and type(hpMax) == "number" and hpMax > 0 and damage - hpNow >= hpMax then
+                -- Massive damage: the leftover equals the hit point maximum.
+                note(header .. string.format(": hit for %d, massive damage", damage))
+                addDeathFailures(target, targetEntry, 3, "massive damage")
+                return true
+            end
+            dropped = true
+            damage = math.max(hpNow - 1, 0)
+        end
+    end
+    if damage > 0 then EEex_GameObject_ApplyEffect(target, {
         ["effectID"]     = 12, -- damage
         ["effectAmount"] = damage,
         ["dwFlags"]      = 0,  -- crushing, normal
@@ -477,7 +608,8 @@ local function resolveAttack(attacker, target)
         ["durationType"] = 1,
         ["sourceID"]     = attacker.m_id,
         ["sourceTarget"] = target.m_id,
-    })
+    }) end
+    if dropped then knockDown(target, "hit by " .. nameOf(attacker)) end
     local okHp, hpBefore = pcall(function() return target.m_baseStats.m_hitPoints end)
     note(string.format("%s: %s for %d (%dd%d%+d); target now has %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
         damage, diceCount, weapon.dice, weapon.bonus + abilityMod, tostring(okHp and hpBefore)))
@@ -513,6 +645,7 @@ local function nearestOfSide(sprite, side)
         if other and EEex_GameObject_IsSprite(other) and not isDead(other)
             and other.m_id ~= sprite.m_id and sideOf(other) == side then
             local feet = feetBetween(sprite, other)
+            if entry.down then feet = feet + 1000 end -- standing targets first
             if not bestFeet or feet < bestFeet then best, bestFeet = other, feet end
         end
     end
@@ -618,6 +751,14 @@ local function beginTurn(sprite, previous)
         if sprite.m_nSequence == 10 then standIdle(sprite) end
     end)
 
+    local ownEntry = entryOf(sprite)
+    if ownEntry and ownEntry.down then
+        say(string.format("Turn: %s is unconscious.", nameOf(sprite)))
+        deathSave(sprite, ownEntry)
+        state.endAt = Infinity_GetClockTicks() + 1200
+        return
+    end
+
     local side, ea = sideOf(sprite)
     if side == "hostile" then
         state.enemyDeadline = Infinity_GetClockTicks() + BG5E.turn.enemySeconds * 1000
@@ -645,6 +786,11 @@ local function advance()
         -- End of this creature's turn: its effects lose one round.
         local ok, err = pcall(shiftDurations, previous, -TICKS_PER_ROUND)
         if not ok then say("duration tick failed: " .. tostring(err)) end
+    end
+    if BG5E.turn.autoStart and livingHostiles() == 0 then
+        say("No enemies left. Turn-based mode ends.")
+        BG5E.turn.stop()
+        return
     end
     for _ = 1, #state.order do
         state.index = state.index + 1
@@ -810,8 +956,72 @@ function BG5E.turn.stop()
             end
             state.partyAiWasOn = nil
         end)
+        autoArmed = false
+        for _, entry in ipairs(state.order) do entry.down = false end
         say("Turn-based mode off.")
     end)
+end
+
+-- Automatic start (Max, 2026-12-08): turn mode begins by itself as soon as a
+-- party member sights a hostile creature. After the mode ends it re-arms once
+-- no hostile is in sight, so stopping by hand does not restart it at once.
+BG5E.turn.autoStart = true
+BG5E.turn.sightPixels = 448 -- the engine's default sight radius
+
+local function sightedHostile()
+    for i = 0, 5 do
+        local okM, member = pcall(EEex_Sprite_GetInPortrait, i)
+        if okM and member and not isDead(member) then
+            local okL, list = pcall(EEex_Sprite_GetAllOfTypeStringInRange, member, "[ANYONE]",
+                BG5E.turn.sightPixels, true, false)
+            if okL and list then
+                for _, other in ipairs(list) do
+                    if EEex_GameObject_IsSprite(other) and not isDead(other) and sideOf(other) == "hostile" then
+                        return member, other
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+BG5E.turn._sighted = sightedHostile
+
+local function autoStartTick()
+    if not BG5E.turn.autoStart or state.active then return end
+    local clock = Infinity_GetClockTicks()
+    if clock < autoCheckAt then return end
+    autoCheckAt = clock + 500
+    if worldScreen ~= e:GetActiveEngine() then return end
+    local member, hostile = sightedHostile()
+    if not member then
+        autoArmed = true
+        return
+    end
+    if not autoArmed then return end
+    autoArmed = false
+    if BG5E_AUTORUN then
+        -- Test runs start the mode themselves; only record the sighting.
+        if not state.autoNoted then
+            state.autoNoted = true
+            table.insert(BG5E.turn._log, string.format("AUTOSTART would begin here: %s sights %s at %.0f ft",
+                nameOf(member), nameOf(hostile), feetBetween(member, hostile)))
+        end
+        return
+    end
+    say(string.format("%s sights %s. Turn-based mode begins.", nameOf(member), nameOf(hostile)))
+    BG5E.turn.start(member)
+end
+
+livingHostiles = function()
+    local count = 0
+    for _, entry in ipairs(state.order or {}) do
+        local sprite = EEex_GameObject_Get(entry.id)
+        if sprite and EEex_GameObject_IsSprite(sprite) and not isDead(sprite) and sideOf(sprite) == "hostile" then
+            count = count + 1
+        end
+    end
+    return count
 end
 
 -- Runs every frame from BG5ETICK.menu. Tracks how far the acting creature has
@@ -821,6 +1031,7 @@ function BG5E_Turn_Tick()
     pcall(flushOrders)
     if BG5E_Auto_Tick then pcall(BG5E_Auto_Tick) end
     if BG5E_SelfTest_Tick then pcall(BG5E_SelfTest_Tick) end
+    pcall(autoStartTick)
     if not state.active then return false end
     local ok, err = pcall(function()
         local sprite = spriteAt(state.index)
@@ -932,11 +1143,19 @@ function BG5E_Turn_Tick()
                     if entry.held then
                         local other = EEex_GameObject_Get(entry.id)
                         if other and EEex_GameObject_IsSprite(other) and not isDead(other) then
-                            applyRooted(other)
-                            if BG5E.turn.pauseHeld then applyPaused(other) end
+                            if entry.down then
+                                applyUnconscious(other) -- lying down, not frozen upright
+                            else
+                                applyRooted(other)
+                                if BG5E.turn.pauseHeld then applyPaused(other) end
+                            end
                         end
+                    elseif entry.down then
+                        local own = EEex_GameObject_Get(entry.id)
+                        if own and EEex_GameObject_IsSprite(own) and not isDead(own) then applyUnconscious(own) end
                     end
                 end
+                checkRevived()
             end
         end
 
@@ -1070,6 +1289,7 @@ end
 -- Internals shared with the self-test (M_bg5ets.lua).
 BG5E.turn._state = state
 BG5E.turn._cancel = cancelCurrentAction
+BG5E.turn._knock = knockDown
 BG5E.turn._clear = clearAllActions
 BG5E.turn._order = giveOrder
 BG5E.turn._sideOf = sideOf
