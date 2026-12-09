@@ -313,6 +313,9 @@ local SCRIPT = {
             local ids, exact = T._selectedIds()
             out(string.format("SELECT acting %s id %s; selected now: %s (full list available: %s); error: %s",
                 T._nameOf(who), tostring(who.m_id), table.concat(ids, ","), tostring(exact), tostring(T.selectError)))
+            local quiet = {}
+            for field, seen in pairs(T.quietSeen or {}) do table.insert(quiet, field .. " = " .. seen) end
+            out("QUIET fields on party members: " .. table.concat(quiet, "; "))
             local grey = {}
             for slot = 0, 5 do table.insert(grey, tostring(BG5E_Portrait_Grey(slot))) end
             out("PORTRAITS menu " .. tostring(BG5E.ui.portraitNote) .. "; greyed slots 0-5: " .. table.concat(grey, " "))

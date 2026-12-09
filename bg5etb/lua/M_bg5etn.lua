@@ -1016,6 +1016,53 @@ local function centreView(sprite)
     state.viewNote = ok and "ordered" or ("failed: " .. tostring(err))
 end
 
+-- Party chatter off in turn mode (Max, 2026-12-09): no banter between
+-- companions, and the timers behind the idle, tired and mood remarks are
+-- held back. The field names come from the engine bindings; which of them
+-- exist on a creature and which one drives which remark is NOT known yet,
+-- so each is tried on its own and the outcome is kept for the test log.
+BG5E.turn.quiet = true
+local QUIET_FIELDS = { "m_nBoredTime", "m_boredCount", "m_bored", "m_bHappinessChanged", "m_interactionCounter", "m_talkingCounter" }
+BG5E.turn.quietSeen = {}
+local function quietParty()
+    if not BG5E.turn.quiet then return end
+    for _, entry in ipairs(state.order) do
+        local sprite = EEex_GameObject_Get(entry.id)
+        if sprite and EEex_GameObject_IsSprite(sprite) and sideOf(sprite) == "party" then
+            for _, field in ipairs(QUIET_FIELDS) do
+                local ok, value = pcall(function() return sprite[field] end)
+                if ok and type(value) == "number" then
+                    if value ~= 0 then
+                        BG5E.turn.quietSeen[field] = "number, was " .. tostring(value)
+                        pcall(function() sprite[field] = 0 end)
+                    elseif not BG5E.turn.quietSeen[field] then
+                        BG5E.turn.quietSeen[field] = "number, 0"
+                    end
+                elseif ok and type(value) == "boolean" then
+                    if value then
+                        BG5E.turn.quietSeen[field] = "boolean, was true"
+                        pcall(function() sprite[field] = false end)
+                    elseif not BG5E.turn.quietSeen[field] then
+                        BG5E.turn.quietSeen[field] = "boolean, false"
+                    end
+                elseif not BG5E.turn.quietSeen[field] then
+                    BG5E.turn.quietSeen[field] = ok and type(value) or "no such field"
+                end
+            end
+        end
+    end
+end
+local function banterBlock(on)
+    if not BG5E.turn.quiet then return end
+    for _, entry in ipairs(state.order) do
+        local sprite = EEex_GameObject_Get(entry.id)
+        if sprite and EEex_GameObject_IsSprite(sprite) and sideOf(sprite) == "party" then
+            pcall(EEex_Action_QueueResponseStringOnAIBase, on and "BanterBlockFlag(TRUE)" or "BanterBlockFlag(FALSE)", sprite)
+            return
+        end
+    end
+end
+
 -- Selection (Max, 2026-12-09): on a party member's turn that character
 -- alone is selected, so orders and the action bar belong to it. The
 -- selection from before the fight comes back when turn mode ends.
@@ -1240,6 +1287,7 @@ function BG5E.turn.start(anchorSprite)
         end)
         state.active = true
         state.order = order
+        state.banterAt = Infinity_GetClockTicks() + 400
         state.index = 0
         state.round = 1
         say(string.format("Turn-based mode on (%s): %d creatures.", state.mode, #order))
@@ -1315,6 +1363,7 @@ function BG5E.turn.stop()
             end
             state.partyAiWasOn = nil
         end)
+        banterBlock(false)
         if state.selectionBefore then
             if #state.selectionBefore > 0 then selectOnly(state.selectionBefore) end
             state.selectionBefore, state.selectedFor = nil, nil
@@ -1536,8 +1585,13 @@ function BG5E_Turn_Tick()
             visionAll()
         end
         local clock = Infinity_GetClockTicks()
+        if state.banterAt and clock >= state.banterAt then
+            state.banterAt = nil
+            banterBlock(true)
+        end
         if clock - (state.lastPulse or 0) > 600 then
             state.lastPulse = clock
+            quietParty()
             if state.outOfMovement then
                 -- No root on the acting creature: a rooted, unpaused creature
                 -- keeps the walking pose. Its move actions are cancelled instead.
@@ -1633,9 +1687,14 @@ if EEex_Action_AddSpriteStartedActionListener then
             action.m_actionID = 0
             return
         end
+        if action.m_actionID == 300 then return end -- our own banter switch
         if not state.active then return end
         local id = action.m_actionID
         if id == 0 then return end
+        if BG5E.turn.quiet and id == 168 then
+            action.m_actionID = 0 -- no banter between companions during a fight
+            return
+        end
         local acting = state.order[state.index]
         if state.stopPass == sprite.m_id then
             -- The order that is meant to replace a walk under way.
