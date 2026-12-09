@@ -535,6 +535,14 @@ local function healthTick()
                 -- a hit point floor still running would block the first try.
                 if entry.killAt and clock >= entry.killAt then
                     entry.killTries = (entry.killTries or 0) + 1
+                    if entry.killTries > 5 then
+                        -- The creature cannot die (a hit point floor from the
+                        -- game or another mod, as plot characters have): it
+                        -- stays unconscious and stable instead.
+                        entry.dead, entry.killAt = false, nil
+                        entry.down, entry.stable, entry.fails = true, true, 0
+                        note(string.format("%s cannot die (protected by the game); unconscious and stable instead.", nameOf(sprite)))
+                    end
                     if entry.killTries >= 3 then
                         -- Something else keeps this creature alive (a floor
                         -- or protection not of our making): force it.

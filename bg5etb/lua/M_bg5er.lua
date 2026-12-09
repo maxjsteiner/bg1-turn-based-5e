@@ -171,7 +171,8 @@ function BG5E.rules.armorClass(sprite, dexMod)
             -- A robe: no armour. One that sets an armour class works like
             -- Mage Armor (a robe setting 5 in the old rules gives 15 + Dex).
             if d.base >= 0 and d.base < 10 then
-                base, dexCap, armourName = 10 + (10 - d.base), nil, "robe"
+                -- Capped at Mage Armor's 13, so a robe never beats real armour.
+                base, dexCap, armourName = math.min(13, 10 + (10 - d.base)), nil, "robe"
             else
                 armourName = "robe"
             end
