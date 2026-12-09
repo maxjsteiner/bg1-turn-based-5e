@@ -34,7 +34,7 @@ function G.showArea(x, y, radiusFeet, school, seconds)
     area.x, area.y, area.feet = x, y, radiusFeet
     area.frame = G.schoolFrame[school] or 6
     area.untilTick = Infinity_GetClockTicks() + (seconds or 4) * 1000
-    area.on = true
+    area.on, area.preview = true, false
 end
 
 function G.hideArea() area.on = false end
