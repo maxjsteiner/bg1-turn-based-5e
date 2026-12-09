@@ -3,8 +3,9 @@
 -- Monster numbers follow the System Reference Document 5.2.1 (2024 rules),
 -- (c) Wizards of the Coast LLC, licensed under CC-BY-4.0:
 -- https://creativecommons.org/licenses/by/4.0/legalcode
--- NOTE: typed from memory on 2026-12-08 and NOT yet checked line by line
--- against the SRD text. Check before relying on any number.
+-- Numbers checked on 2026-12-08 against the 2024 SRD monster data of the
+-- 5e-bits/5e-database project (AC, hit points, walking speed, first melee
+-- attack). `attacks` is the number of attacks from Multiattack.
 --
 -- Entries are matched against the creature's in-game name (lower case,
 -- plain substring). `srd` names the SRD stat block an entry stands for;
@@ -39,7 +40,7 @@ BG5E.rules.monsters = {
     { "wild dog",      M("Jackal",           12,  3, 40, 1, 1,  4, -1) },
     { "kobold commando", M("Kobold Warrior", 14,  7, 30, 4, 1,  4, 2, { ranged = true }) },
     { "kobold",        M("Kobold Warrior",   14,  7, 30, 4, 1,  4, 2) },
-    { "hobgoblin elite", M("Hobgoblin Captain", 17, 58, 30, 4, 2, 6, 2) },
+    { "hobgoblin elite", M("Hobgoblin Captain", 17, 58, 30, 4, 2, 6, 2, { attacks = 2 }) },
     { "hobgoblin",     M("Hobgoblin Warrior", 18, 11, 30, 3, 2, 10, 1) },
     { "goblin",        M("Goblin Warrior",   15, 10, 30, 4, 1,  6, 2) },
     { "xvart",         M("Goblin Minion",    12,  7, 30, 4, 1,  4, 2, { note = "no SRD block; Goblin Minion used" }) },
@@ -48,19 +49,19 @@ BG5E.rules.monsters = {
     { "gnoll",         M("Gnoll Warrior",    15, 27, 30, 4, 1,  6, 2) },
     { "half-ogre",     M("Ogre",             11, 68, 40, 6, 2,  8, 4, { note = "no SRD block; Ogre used" }) },
     { "ogrillon",      M("Bugbear Warrior",  14, 33, 30, 4, 2,  8, 2, { note = "no SRD block; Bugbear Warrior used" }) },
-    { "ogre mage",     M("Oni",              17, 119, 30, 7, 1, 12, 4) },
+    { "ogre mage",     M("Oni",              17, 119, 30, 7, 1, 12, 4, { attacks = 2 }) },
     { "ogre",          M("Ogre",             11, 68, 40, 6, 2,  8, 4) },
     { "bandit",        M("Bandit",           12, 11, 30, 3, 1,  6, 1) },
     { "skeleton",      M("Skeleton",         14, 13, 30, 5, 1,  6, 3) },
     { "zombie",        M("Zombie",            8, 15, 20, 3, 1,  8, 1) },
-    { "ghoul",         M("Ghoul",            12, 22, 30, 4, 1,  8, 2) },
+    { "ghoul",         M("Ghoul",            12, 22, 30, 4, 1,  6, 2, { attacks = 2 }) },
     { "ghast",         M("Ghast",            13, 36, 30, 5, 1,  8, 3) },
     { "giant spider",  M("Giant Spider",     14, 26, 30, 5, 1,  8, 3) },
-    { "huge spider",   M("Giant Wolf Spider", 13, 11, 40, 5, 1, 6, 3) },
-    { "black bear",    M("Black Bear",       11, 19, 30, 5, 1,  6, 3) },
-    { "brown bear",    M("Brown Bear",       11, 22, 40, 5, 1,  8, 3) },
-    { "cave bear",     M("Polar Bear",       12, 42, 40, 7, 1,  8, 5) },
-    { "bear",          M("Brown Bear",       11, 22, 40, 5, 1,  8, 3) },
+    { "huge spider",   M("Giant Wolf Spider", 13, 11, 40, 5, 1, 4, 3) },
+    { "black bear",    M("Black Bear",       11, 19, 30, 4, 1,  6, 2, { attacks = 2 }) },
+    { "brown bear",    M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2 }) },
+    { "cave bear",     M("Polar Bear",       12, 42, 40, 7, 1,  8, 5, { attacks = 2 }) },
+    { "bear",          M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2 }) },
 }
 
 function BG5E.rules.monsterFor(name)

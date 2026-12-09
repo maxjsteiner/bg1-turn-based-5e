@@ -478,8 +478,9 @@ local function resolveAttack(attacker, target)
         ["sourceID"]     = attacker.m_id,
         ["sourceTarget"] = target.m_id,
     })
-    note(string.format("%s: %s for %d (%dd%d%+d)", header, roll == 20 and "CRITICAL HIT" or "hit",
-        damage, diceCount, weapon.dice, weapon.bonus + abilityMod))
+    local okHp, hpBefore = pcall(function() return target.m_baseStats.m_hitPoints end)
+    note(string.format("%s: %s for %d (%dd%d%+d); target had %s hit points", header, roll == 20 and "CRITICAL HIT" or "hit",
+        damage, diceCount, weapon.dice, weapon.bonus + abilityMod, tostring(okHp and hpBefore)))
     return true
 end
 
@@ -519,6 +520,24 @@ local function nearestOfSide(sprite, side)
 end
 
 -- Our own enemy turn: walk to the nearest party member and attack once.
+-- After an enemy's attack: attack again if its stat block has Multiattack
+-- left, otherwise end the turn once the swing has played out.
+local function afterEnemyAttack(result)
+    local clock = Infinity_GetClockTicks()
+    if result == "done" and (state.attacksLeft or 0) > 0 then
+        state.enemyStartAt = clock + 1000
+    else
+        state.endAt = clock + 1300
+    end
+end
+
+-- Ends a walk under way: a new move order to the spot the creature stands on
+-- is the only thing found to make the engine drop its path (0.0.29).
+local function stopWalk(sprite)
+    state.stopPass = sprite.m_id
+    giveOrder(sprite, string.format("MoveToPoint([%d.%d])", sprite.m_pos.x, sprite.m_pos.y))
+end
+
 local function startEnemyTurn(sprite)
     local target = nearestOfSide(sprite, "party")
     if not target then
@@ -529,7 +548,7 @@ local function startEnemyTurn(sprite)
     if result == "pending" then
         giveOrder(sprite, string.format("MoveToPoint([%d.%d])", target.m_pos.x, target.m_pos.y))
     else
-        state.endAt = Infinity_GetClockTicks() + 1300 -- let the swing play out
+        afterEnemyAttack(result)
     end
 end
 
@@ -556,8 +575,9 @@ local function combatTick(sprite)
             state.pendingTargetId = nil
         elseif feetBetween(sprite, target) <= MELEE_REACH_FEET then
             cancelCurrentAction(sprite, false)
-            wantAttack(sprite, target)
-            if sideOf(sprite) == "hostile" then state.endAt = clock + 1300 end
+            stopWalk(sprite)
+            local result = wantAttack(sprite, target)
+            if sideOf(sprite) == "hostile" then afterEnemyAttack(result) end
         elseif state.outOfMovement then
             note(string.format("%s cannot reach %s this turn (%.0f ft away).",
                 nameOf(sprite), nameOf(target), feetBetween(sprite, target)))
@@ -584,6 +604,10 @@ local function beginTurn(sprite, previous)
     state.enemyDeadline = nil
     state.lastBusy = 0 -- a party turn starts paused, waiting for an order
     state.attacksLeft = 1
+    do
+        local block = monsterOf(sprite)
+        if block and block.attacks then state.attacksLeft = block.attacks end
+    end
     state.pendingTargetId = nil
     state.endAt = nil
     state.enemyStartAt = nil
