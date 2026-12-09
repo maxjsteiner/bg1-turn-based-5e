@@ -130,6 +130,23 @@ local function install()
         getStat = wrappedGetStat
     end
 
+    -- The item description screen is opened through this one function; add
+    -- our text right away too, in case the tick does not run while the
+    -- screen is up.
+    if type(showItemDescription) == "function" and showItemDescription ~= BG5E.ui._wrappedShow then
+        local original = showItemDescription
+        BG5E.ui._wrappedShow = function(item, mode, ...)
+            if type(item) == "table" and type(itemDesc) == "table" then
+                local shownBefore = itemDesc.item
+                itemDesc.item = item
+                pcall(BG5E.ui.itemTick)
+                itemDesc.item = shownBefore
+            end
+            return original(item, mode, ...)
+        end
+        showItemDescription = BG5E.ui._wrappedShow
+    end
+
     -- Labels. THAC0 no longer exists.
     if type(uiStrings) == "table" then
         uiStrings.THAC0_LABEL = "Attack Bonus"
