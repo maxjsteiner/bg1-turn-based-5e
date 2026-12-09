@@ -248,6 +248,27 @@ local SCRIPT = {
                 BG5E.turn._nameOf(who), tostring(t.m_General), tostring(t.m_Race), tostring(t.m_Class),
                 tostring((BG5E.rules.typeBonus({ "SW1H24" }, who))), BG5E.rules.onHitText({ "MISC75", "SW1H24" })))
         end)
+        try("lasting effects", function()
+            -- A Potion of Defense (armour class set to 0), a +2 to all five
+            -- old saves, fire resistance and haste, as timed effects on the
+            -- acting creature; read back in the walk step and removed there.
+            local who = acting()
+            local before = BG5E.rules.character(who)
+            ctx.lastingId, ctx.lastingAc, ctx.lastingSave, ctx.lastingAttacks = who.m_id, before.armorClass, before.saves.str, before.attacks
+            local function apply(id, amount, flags)
+                EEex_GameObject_ApplyEffect(who, { ["effectID"] = id, ["effectAmount"] = amount, ["dwFlags"] = flags,
+                    ["targetType"] = 1, ["durationType"] = 0, ["duration"] = 120,
+                    ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["m_sourceRes"] = "BG5ETST" })
+            end
+            apply(0, 0, 16)
+            for id = 33, 37 do apply(id, 2, 0) end
+            apply(30, 50, 0)
+            apply(16, 0, 0)
+            local after = BG5E.rules.character(who)
+            out(string.format("LASTING applied to %s: AC %d -> %d (%s); STR save %+d -> %+d; attacks %d -> %d; resist {%s}; notes: %s",
+                BG5E.turn._nameOf(who), before.armorClass, after.armorClass, after.armorDetail, before.saves.str, after.saves.str,
+                before.attacks, after.attacks, table.concat(after.resist, ","), table.concat(after.itemNotes, " | ")))
+        end)
         try("character screen", function()
             out(string.format("UI: wrappers installed %s time(s); updateAttrTable is a %s, getStat is a %s, uiStrings.THAC0_LABEL = %s; last error: %s",
                 tostring(BG5E.ui.installs), type(updateAttrTable), type(getStat),
@@ -419,6 +440,16 @@ local SCRIPT = {
             out(string.format("PREVIEW probe: targeting state %s, icon field %s, icon %s, spell %s, error %s; mouse on map %s,%s (acting creature at %d,%d)",
                 tostring(p.state), tostring(p.iconField), tostring(p.icon), tostring(p.spell), tostring(p.error),
                 tostring(mx), tostring(my), me.m_pos.x, me.m_pos.y))
+        end)
+        try("lasting effects 2", function()
+            local who = ctx.lastingId and EEex_GameObject_Get(ctx.lastingId)
+            if not who then return end
+            local now = BG5E.rules.character(who)
+            out(string.format("LASTING later on %s: AC %d (was %d before; want higher), STR save %+d (was %+d; want 2 more), attacks %d (was %d; want 1 more), resist {%s}",
+                BG5E.turn._nameOf(who), now.armorClass, ctx.lastingAc, now.saves.str, ctx.lastingSave, now.attacks, ctx.lastingAttacks,
+                table.concat(now.resist, ",")))
+            EEex_GameObject_ApplyEffect(who, { ["effectID"] = 321, ["targetType"] = 1, ["durationType"] = 1,
+                ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["res"] = "BG5ETST" })
         end)
         try("who is around", function()
             -- Everyone within 1500 px, to see who is left out of the fight and why.
