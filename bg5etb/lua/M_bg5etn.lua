@@ -813,7 +813,7 @@ local function beginTurn(sprite, previous)
     if ownEntry and ownEntry.down then
         say(string.format("Turn: %s is unconscious.", nameOf(sprite)))
         deathSave(sprite, ownEntry)
-        state.endAt = Infinity_GetClockTicks() + 1200
+        state.endAt = Infinity_GetClockTicks() + 2000
         return
     end
 
