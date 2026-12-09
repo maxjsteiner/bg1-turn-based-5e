@@ -387,6 +387,28 @@ local SCRIPT = {
                 tostring(p.state), tostring(p.iconField), tostring(p.icon), tostring(p.spell), tostring(p.error),
                 tostring(mx), tostring(my), me.m_pos.x, me.m_pos.y))
         end)
+        try("who is around", function()
+            -- Everyone within 1500 px, to see who is left out of the fight and why.
+            local st = BG5E.turn._state
+            out(string.format("VIEW: camera order %s, view actions seen %s",
+                tostring(st.viewNote), tostring(st.viewSeen)))
+            local list = EEex_Sprite_GetAllOfTypeStringInRange(me, "[ANYONE]", 1500, false, false)
+            local parts = {}
+            for _, other in ipairs(list or {}) do
+                if EEex_GameObject_IsSprite(other) then
+                    local side, ea = BG5E.turn._sideOf(other)
+                    local dx, dy = other.m_pos.x - me.m_pos.x, other.m_pos.y - me.m_pos.y
+                    table.insert(parts, string.format("%s %s EA%s %dpx%s%s",
+                        BG5E.turn._nameOf(other), tostring(side), tostring(ea),
+                        math.floor(math.sqrt(dx * dx + dy * dy)),
+                        (st.ids and st.ids[other.m_id]) and " IN" or " out",
+                        BG5E.turn._isDead(other) and " dead" or ""))
+                end
+            end
+            for i = 1, #parts, 6 do
+                out("AROUND: " .. table.concat(parts, "; ", i, math.min(i + 5, #parts)))
+            end
+        end)
         try("ground markers", function()
             local g, ring = BG5E.ground, BG5E.ground._ring
             -- A spell area for show: evocation, 20 ft radius, on the walker.

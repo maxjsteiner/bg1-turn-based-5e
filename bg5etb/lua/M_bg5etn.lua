@@ -425,17 +425,37 @@ local function entryOf(sprite)
     return nil
 end
 
--- Unconscious for two seconds (opcode 39, Sleep); renewed by the pulse.
+-- Unconscious (opcode 39, Sleep). One long effect under its own tag, renewed
+-- only shortly before it runs out: every new Sleep makes the engine print
+-- "Unconscious" again, so two-second pulses flooded the message window.
+local KO_TAG = "BG5EKO"
+local KO_SECONDS = 600
 local function applyUnconscious(sprite)
+    local entry = entryOf(sprite)
+    local clock = Infinity_GetClockTicks()
+    if entry and entry.koUntil and clock < entry.koUntil then return end
+    if entry then entry.koUntil = clock + (KO_SECONDS - 5) * 1000 end
     pcall(EEex_GameObject_ApplyEffect, sprite, {
         ["effectID"]     = 39,
         ["dwFlags"]      = 0,
         ["targetType"]   = 1,
         ["durationType"] = 0,
-        ["duration"]     = 2,
+        ["duration"]     = KO_SECONDS,
         ["sourceID"]     = sprite.m_id,
         ["sourceTarget"] = sprite.m_id,
-        ["m_sourceRes"]  = TAG,
+        ["m_sourceRes"]  = KO_TAG,
+    })
+end
+
+local function removeUnconscious(sprite, entry)
+    if entry then entry.koUntil = nil end
+    pcall(EEex_GameObject_ApplyEffect, sprite, {
+        ["effectID"]     = 321,
+        ["targetType"]   = 1,
+        ["durationType"] = 1,
+        ["res"]          = KO_TAG,
+        ["sourceID"]     = sprite.m_id,
+        ["sourceTarget"] = sprite.m_id,
     })
 end
 
@@ -453,6 +473,7 @@ end
 
 local function getUp(sprite, entry, why)
     entry.down, entry.stable = false, false
+    removeUnconscious(sprite, entry)
     note(string.format("UP: %s is conscious again (%s).", nameOf(sprite), why))
 end
 
@@ -807,6 +828,16 @@ local function combatTick(sprite)
     end
 end
 
+-- The view jumps to the creature whose turn begins (script action
+-- MoveViewObject, id 50, queued once the drain is over; not run "instantly",
+-- which EEex only allows for actions listed in INSTANT.IDS).
+BG5E.turn.followCamera = true
+local function centreView(sprite)
+    if not BG5E.turn.followCamera then return end
+    local ok, err = pcall(giveOrder, sprite, "MoveViewObject(Myself,INSTANT)")
+    state.viewNote = ok and "ordered" or ("failed: " .. tostring(err))
+end
+
 local function beginTurn(sprite, previous)
     if state.mode == "timestop" then
         if previous then removeOurEffects(previous) end
@@ -844,6 +875,8 @@ local function beginTurn(sprite, previous)
         if sprite.m_nSequence == 10 then standIdle(sprite) end
     end)
 
+    centreView(sprite)
+
     local ownEntry = entryOf(sprite)
     if ownEntry and ownEntry.down then
         say(string.format("Turn: %s is unconscious.", nameOf(sprite)))
@@ -864,11 +897,10 @@ local function beginTurn(sprite, previous)
                 "AttackOneRound(NearestEnemyOf(Myself))", sprite)
             if not ok then say("Could not order the enemy to attack: " .. tostring(err)) end
         end
-        say(string.format("Turn: %s (hostile, EA %d). Ends in %d s, or press Space.",
-            nameOf(sprite), ea, BG5E.turn.enemySeconds))
+        say(string.format("Turn: %s (enemy).", nameOf(sprite)))
     else
-        say(string.format("Turn: %s (%s, EA %d). %d ft of movement. Space ends the turn.",
-            nameOf(sprite), side, ea, state.speedFeet))
+        say(string.format("Turn: %s. %d ft of movement. Space ends the turn.",
+            nameOf(sprite), state.speedFeet))
     end
 end
 
@@ -1025,6 +1057,7 @@ function BG5E.turn.stop()
             local sprite = EEex_GameObject_Get(entry.id)
             if sprite and EEex_GameObject_IsSprite(sprite) then
                 removeOurEffects(sprite)
+                if entry.koUntil then removeUnconscious(sprite, entry) end
             end
             entry.held = false
         end
@@ -1344,6 +1377,10 @@ end
 -- for the acting creature once its movement is spent.
 if EEex_Action_AddSpriteStartedActionListener then
     EEex_Action_AddSpriteStartedActionListener(function(sprite, action)
+        if action.m_actionID == 49 or action.m_actionID == 50 then
+            state.viewSeen = (state.viewSeen or 0) + 1 -- our own view moves
+            return
+        end
         if isDraining(sprite) then
             action.m_actionID = 0
             return
