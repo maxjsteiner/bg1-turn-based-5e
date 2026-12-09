@@ -20,6 +20,7 @@ END
 // File names are resource names: at most 8 characters before ".lua".
 COPY ~bg5etb/lua/M_bg5etb.lua~ ~override~
 COPY ~bg5etb/lua/M_bg5er.lua~ ~override~
+COPY ~bg5etb/lua/M_bg5eu.lua~ ~override~
 COPY ~bg5etb/lua/M_bg5etx.lua~ ~override~
 COPY ~bg5etb/lua/M_bg5etn.lua~ ~override~
 COPY ~bg5etb/lua/M_bg5ets.lua~ ~override~

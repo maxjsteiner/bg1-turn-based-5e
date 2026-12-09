@@ -205,6 +205,14 @@ local SCRIPT = {
             local ok, value = pcall(EEex_Sprite_GetStat, sprite, 147)
             table.insert(seen, entry.name .. "=" .. tostring(ok and value or "?"))
         end
+        try("character screen", function()
+            out(string.format("UI: wrappers installed %s time(s); updateAttrTable is a %s, getStat is a %s, uiStrings.THAC0_LABEL = %s; last error: %s",
+                tostring(BG5E.ui.installs), type(updateAttrTable), type(getStat),
+                tostring(uiStrings and uiStrings.THAC0_LABEL), tostring(BG5E.ui.lastError)))
+            local who = acting()
+            local text = string.gsub(BG5E.ui.combatText(who, nil), "\n", " | ")
+            out("UI combat page for " .. T._nameOf(who) .. ": " .. text)
+        end)
         try("sheets", function()
             for _, entry in ipairs(state.order) do
                 local sprite = EEex_GameObject_Get(entry.id)

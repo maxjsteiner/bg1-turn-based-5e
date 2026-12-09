@@ -1,0 +1,136 @@
+-- Turn-Based 5e: character screen.
+--
+-- The record screen's "Combat Stats" page is one string (helpTextString)
+-- built by the global function updateAttrTable() in ui.menu, and the
+-- inventory screen's THAC0 and AC numbers pass through the global getStat().
+-- Both are wrapped here so the screens show 5e numbers: attack bonus instead
+-- of THAC0, ascending armour class, proficiency bonus, six saving throws.
+--
+-- ui.menu defines those globals when it loads, so the wrappers are put in
+-- place from the mod's tick and checked again every second (a UI reload
+-- would otherwise undo them).
+
+BG5E = BG5E or {}
+BG5E.ui = BG5E.ui or {}
+BG5E.ui.enabled = true
+
+local ABILITY_NAMES = { str = "Strength", dex = "Dexterity", con = "Constitution",
+    int = "Intelligence", wis = "Wisdom", cha = "Charisma" }
+
+-- The creature a screen is showing. `shownId` is the screen's own id
+-- (currentID on the record screen, id on the inventory screen); if it is not
+-- an object id, fall back to the selected character.
+local function spriteFor(shownId)
+    local sprite = nil
+    if type(shownId) == "number" then
+        pcall(function()
+            local object = EEex_GameObject_Get(shownId)
+            if object and EEex_GameObject_IsSprite(object) then sprite = object end
+        end)
+    end
+    if sprite then
+        BG5E.ui.lastSource = "screen id is an object id"
+        return sprite
+    end
+    local ok, selected = pcall(EEex_Sprite_GetSelected)
+    if ok and selected then
+        BG5E.ui.lastSource = "selected character (screen id " .. tostring(shownId) .. " is not an object id)"
+        return selected
+    end
+    return nil
+end
+
+-- The Combat Stats page for one creature. `shown` is the engine's own table
+-- for the viewed character (may be nil in tests); hit points, damage,
+-- resistances and the script line are taken from it unchanged.
+function BG5E.ui.combatText(sprite, shown)
+    local s = BG5E.rules.character(sprite)
+    local lines = {}
+    local function add(label, value, detail)
+        table.insert(lines, label .. ": " .. tostring(value) .. "^-" .. (detail and detail ~= "" and ("\n" .. detail) or ""))
+    end
+    add("Class", s.class)
+    add("Hit Points", s.hp .. "/" .. s.maxHp)
+    add("Armor Class", s.armorClass)
+    add("Proficiency Bonus", string.format("%+d", s.proficiency))
+    add("Initiative", string.format("%+d", s.initiative))
+    add("Attack Bonus", string.format("melee %+d, ranged %+d", s.meleeAttack, s.rangedAttack))
+    add("Attacks per Attack action", s.attacks)
+    if shown and shown.damage then
+        pcall(function() add("Damage", shown.damage.min .. "-" .. shown.damage.max, shown.damage.details) end)
+    end
+    if s.spellDc then
+        add("Spell Save DC", s.spellDc, string.format("Spell attack %+d (%s)", s.spellAttack, ABILITY_NAMES[s.castingAbility]))
+    end
+    local saves = {}
+    for _, key in ipairs(BG5E.rules.abilityOrder) do
+        table.insert(saves, string.format("%s %+d%s", ABILITY_NAMES[key], s.saves[key],
+            s.saveProficient[key] and " (proficient)" or ""))
+    end
+    add("Saving Throws", "", table.concat(saves, "\n"))
+    if shown and shown.proficiencies then
+        pcall(function() add("Resistances", "", shown.proficiencies.resistances) end)
+        pcall(function() add("Current Script", "", shown.proficiencies.currentScript) end)
+    end
+    return table.concat(lines, "\n\n") .. "\n\n"
+end
+
+local wrappedUpdate, wrappedGetStat = nil, nil
+
+local function install()
+    if not BG5E.ui.enabled or not (BG5E.rules and BG5E.rules.character) then return end
+
+    if type(updateAttrTable) == "function" and updateAttrTable ~= wrappedUpdate then
+        local original = updateAttrTable
+        wrappedUpdate = function(...)
+            local results = { original(...) }
+            if BG5E.ui.enabled and currentTab == 9 then
+                local ok, err = pcall(function()
+                    local sprite = spriteFor(currentID)
+                    if sprite then
+                        helpTextString = BG5E.ui.combatText(sprite, characters and characters[currentID])
+                    end
+                end)
+                if not ok then BG5E.ui.lastError = tostring(err) end
+            end
+            return (unpack or table.unpack)(results)
+        end
+        updateAttrTable = wrappedUpdate
+        BG5E.ui.installs = (BG5E.ui.installs or 0) + 1
+    end
+
+    if type(getStat) == "function" and getStat ~= wrappedGetStat then
+        local original = getStat
+        wrappedGetStat = function(old, newName, coeff, ...)
+            if BG5E.ui.enabled and (newName == "THAC0" or newName == "AC") then
+                local ok, value = pcall(function()
+                    local sprite = spriteFor(id)
+                    if not sprite then return nil end
+                    local s = BG5E.rules.character(sprite)
+                    if newName == "AC" then return s.armorClass end
+                    return string.format("%+d / %+d", s.meleeAttack, s.rangedAttack)
+                end)
+                if ok and value ~= nil then return value end
+            end
+            return original(old, newName, coeff, ...)
+        end
+        getStat = wrappedGetStat
+    end
+
+    -- Labels. THAC0 no longer exists.
+    if type(uiStrings) == "table" then
+        uiStrings.THAC0_LABEL = "Attack Bonus"
+        uiStrings.MAIN_HAND_THAC0 = "Attack Bonus"
+        uiStrings.OFF_HAND_THAC0 = "Off-hand Attack Bonus"
+        uiStrings.NUM_ATTACKS_LABEL = "Attacks per Attack action"
+    end
+end
+
+local nextCheck = 0
+function BG5E_UI_Tick()
+    local clock = Infinity_GetClockTicks()
+    if clock < nextCheck then return end
+    nextCheck = clock + 1000
+    local ok, err = pcall(install)
+    if not ok then BG5E.ui.lastError = tostring(err) end
+end
