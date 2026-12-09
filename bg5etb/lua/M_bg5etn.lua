@@ -343,6 +343,7 @@ BG5E.turn._log = {}
 
 local ATTACK_ACTIONS = { [3] = true, [94] = true, [98] = true, [105] = true, [134] = true }
 local MELEE_REACH_FEET = 5.5 -- 5 ft reach plus a little slack
+local reachFeet -- defined below, once the monster table lookup exists
 local SEQ_SHOOT = 8
 local SEQ_MELEE = 0 -- the generic attack sequence; works for monsters too
 
@@ -388,6 +389,7 @@ local function weaponOf(sprite)
             weapon.dice, weapon.count = ability.damageDice, ability.damageDiceCount
         end
         weapon.bonus = ability.damageDiceBonus
+        weapon.range = ability.range
         weapon.known = true
         weapon.info = string.format("slot %d ability %d type %d range %d dice %dd%d%+d",
             equipment.m_selectedWeapon, equipment.m_selectedWeaponAbility, ability.type,
@@ -600,6 +602,32 @@ local function monsterOf(sprite)
     return ok and entry or nil
 end
 
+-- Melee reach the BG1 way (Max, 2026-12-08: "Set reach to the same as
+-- BG1"): the weapon's own range (1 for most, 2 for spears, staves and
+-- halberds; 16 px each) plus room for the two bodies (4 px per point of
+-- personal space, 3 for a human-sized creature) plus a little slack.
+-- Two human-sized creatures with a sword: 52 px, about 3 ft, centre to
+-- centre. The body part of the formula is a GUESS fitted to one observation
+-- (the engine's own wolf attacks happened at 34 to 40 px); the personal
+-- space field name is assumed too, with 3 as the fallback.
+local function personalSpace(sprite)
+    local ok, value = pcall(function() return sprite.m_animation.m_animation.m_personalSpace end)
+    if ok and type(value) == "number" and value >= 1 and value <= 15 then return value end
+    return 3
+end
+BG5E.turn.reachSlackPx = 12
+reachFeet = function(a, b)
+    local range = 1
+    local ok, weapon = pcall(weaponOf, a)
+    if ok and weapon and not weapon.ranged and type(weapon.range) == "number" then
+        range = math.max(1, math.min(3, weapon.range))
+    end
+    local px = range * 16 + (personalSpace(a) + personalSpace(b)) * 4 + BG5E.turn.reachSlackPx
+    return px / PX_PER_FOOT_X
+end
+BG5E.turn._reachFeet = reachFeet
+BG5E.turn._personalSpace = personalSpace
+
 -- Known monsters: lower current hit points to the 5e value, once per creature.
 local function convertMonster(entry, sprite)
     local block = monsterOf(sprite)
@@ -686,6 +714,11 @@ local function resolveAttack(attacker, target)
         local okT, sheet = pcall(BG5E.rules.character, target)
         if okT and sheet then armorClass = sheet.armorClass end
     end
+    if not weapon.ranged then
+        table.insert(BG5E.turn._log, string.format("REACH: %s to %s: %.0f px apart (%.1f ft), reach %.1f ft; personal space %d and %d, weapon range %s",
+            nameOf(attacker), nameOf(target), feetBetween(attacker, target) * PX_PER_FOOT_X, feetBetween(attacker, target),
+            reachFeet(attacker, target), personalSpace(attacker), personalSpace(target), tostring(weapon.range)))
+    end
     local source = ""
     local attackerBlock, targetBlock = monsterOf(attacker), monsterOf(target)
     if attackerBlock then
@@ -723,7 +756,7 @@ local function resolveAttack(attacker, target)
     if targetEntry and targetEntry.down then
         -- A hit on an unconscious creature is a failed death save; from
         -- within 5 ft it is a critical hit and counts as two.
-        local close = feetBetween(attacker, target) <= MELEE_REACH_FEET
+        local close = feetBetween(attacker, target) <= reachFeet(attacker, target)
         note(header .. ": hit on an unconscious creature")
         addDeathFailures(target, targetEntry, close and 2 or 1, close and "hit from within 5 ft" or "hit while down")
         return true
@@ -781,7 +814,7 @@ end
 -- The acting creature wants to attack `target`: do it now if in reach,
 -- otherwise remember it and resolve when the creature gets there.
 -- Returns "done", "pending" or "refused".
-local function wantAttack(attacker, target, force)
+local function wantAttack(attacker, target)
     if (state.attacksLeft or 0) <= 0 then
         if not state.saidSpent then
             state.saidSpent = true
@@ -790,7 +823,7 @@ local function wantAttack(attacker, target, force)
         return "refused"
     end
     local weapon = weaponOf(attacker)
-    if force or weapon.ranged or feetBetween(attacker, target) <= MELEE_REACH_FEET then
+    if weapon.ranged or feetBetween(attacker, target) <= reachFeet(attacker, target) then
         state.attacksLeft = state.attacksLeft - 1
         state.pendingTargetId = nil
         resolveAttack(attacker, target)
@@ -868,7 +901,7 @@ local function combatTick(sprite)
         local target = EEex_GameObject_Get(state.pendingTargetId)
         if not target or not EEex_GameObject_IsSprite(target) or isDead(target) then
             state.pendingTargetId = nil
-        elseif feetBetween(sprite, target) <= MELEE_REACH_FEET then
+        elseif feetBetween(sprite, target) <= reachFeet(sprite, target) then
             cancelCurrentAction(sprite, false)
             stopWalk(sprite)
             local result = wantAttack(sprite, target)
@@ -879,28 +912,21 @@ local function combatTick(sprite)
             state.pendingTargetId = nil
             if sideOf(sprite) == "hostile" then state.endAt = clock + 500 end
         end
-        -- A hostile creature that stands still while it still wants to
-        -- attack is blocked (by other creatures, usually). After one second
-        -- without moving it attacks if it is within 10 ft (large bodies keep
-        -- their centres apart), otherwise it gives up the turn.
+        -- A hostile creature that stands still for a second while it still
+        -- wants to attack is blocked (by other creatures, usually): it gives
+        -- up the turn instead of waiting out the time limit.
         if state.pendingTargetId and sideOf(sprite) == "hostile" then
             local x, y = sprite.m_pos.x, sprite.m_pos.y
             if state.stallX ~= x or state.stallY ~= y or state.stallId ~= sprite.m_id then
                 state.stallX, state.stallY, state.stallId, state.stallAt = x, y, sprite.m_id, clock
             elseif clock - state.stallAt > 1000 then
                 state.stallAt = clock
-                if feetBetween(sprite, target) <= 10 then
-                    cancelCurrentAction(sprite, false)
-                    stopWalk(sprite)
-                    note(string.format("%s is blocked %.0f ft from %s and attacks from there.",
-                        nameOf(sprite), feetBetween(sprite, target), nameOf(target)))
-                    afterEnemyAttack(wantAttack(sprite, target, true))
-                else
-                    note(string.format("%s is blocked and cannot reach %s this turn (%.0f ft away).",
-                        nameOf(sprite), nameOf(target), feetBetween(sprite, target)))
-                    state.pendingTargetId = nil
-                    state.endAt = clock + 500
-                end
+                note(string.format("%s is blocked and cannot reach %s this turn (%.0f ft away, reach %.1f ft).",
+                    nameOf(sprite), nameOf(target), feetBetween(sprite, target), reachFeet(sprite, target)))
+                cancelCurrentAction(sprite, false)
+                stopWalk(sprite)
+                state.pendingTargetId = nil
+                state.endAt = clock + 500
             end
         end
     end

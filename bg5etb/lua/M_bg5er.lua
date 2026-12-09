@@ -22,7 +22,8 @@ BG5E.rules.useMonsterHp = true
 -- Give known monsters their 5e experience value. Experimental.
 BG5E.rules.useMonsterXp = true
 
--- ac, hp, speed (ft), attack bonus, damage dice count/size/bonus, ranged
+-- ac, hp, speed (ft), attack bonus, damage dice count/size/bonus, ranged;
+-- large = a Large creature in 5e (takes up 10 ft, so its centre stands further off)
 local function M(srd, ac, hp, speed, hit, count, dice, bonus, extra)
     local entry = { srd = srd, ac = ac, hp = hp, speed = speed, hit = hit,
         count = count, dice = dice, bonus = bonus }
@@ -32,11 +33,11 @@ end
 
 -- Order matters: the first pattern found in the name wins.
 BG5E.rules.monsters = {
-    { "dread wolf",    M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3) },
-    { "dire wolf",     M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3) },
-    { "worg",          M("Worg",             13, 26, 50, 5, 1,  8, 3) },
-    { "winter wolf",   M("Winter Wolf",      13, 75, 50, 6, 2,  6, 4) },
-    { "vampiric wolf", M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3, { note = "no SRD block; Dire Wolf used" }) },
+    { "dread wolf",    M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3, { large = true }) },
+    { "dire wolf",     M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3, { large = true }) },
+    { "worg",          M("Worg",             13, 26, 50, 5, 1,  8, 3, { large = true }) },
+    { "winter wolf",   M("Winter Wolf",      13, 75, 50, 6, 2,  6, 4, { large = true }) },
+    { "vampiric wolf", M("Dire Wolf",        14, 22, 50, 5, 1, 10, 3, { note = "no SRD block; Dire Wolf used", large = true }) },
     { "wolf",          M("Wolf",             12, 11, 40, 4, 1,  6, 2) },
     { "war dog",       M("Mastiff",          12,  5, 40, 3, 1,  6, 1) },
     { "wild dog",      M("Jackal",           12,  3, 40, 1, 1,  4, -1) },
@@ -49,21 +50,21 @@ BG5E.rules.monsters = {
     { "tasloi",        M("Goblin Warrior",   15, 10, 30, 4, 1,  6, 2, { note = "no SRD block; Goblin Warrior used" }) },
     { "gibberling",    M("Goblin Minion",    12,  7, 30, 4, 1,  4, 2, { note = "no SRD block; Goblin Minion used" }) },
     { "gnoll",         M("Gnoll Warrior",    15, 27, 30, 4, 1,  6, 2) },
-    { "half-ogre",     M("Ogre",             11, 68, 40, 6, 2,  8, 4, { note = "no SRD block; Ogre used" }) },
+    { "half-ogre",     M("Ogre",             11, 68, 40, 6, 2,  8, 4, { note = "no SRD block; Ogre used", large = true }) },
     { "ogrillon",      M("Bugbear Warrior",  14, 33, 30, 4, 2,  8, 2, { note = "no SRD block; Bugbear Warrior used" }) },
-    { "ogre mage",     M("Oni",              17, 119, 30, 7, 1, 12, 4, { attacks = 2 }) },
-    { "ogre",          M("Ogre",             11, 68, 40, 6, 2,  8, 4) },
+    { "ogre mage",     M("Oni",              17, 119, 30, 7, 1, 12, 4, { attacks = 2, large = true }) },
+    { "ogre",          M("Ogre",             11, 68, 40, 6, 2,  8, 4, { large = true }) },
     { "bandit",        M("Bandit",           12, 11, 30, 3, 1,  6, 1) },
     { "skeleton",      M("Skeleton",         14, 13, 30, 5, 1,  6, 3) },
     { "zombie",        M("Zombie",            8, 15, 20, 3, 1,  8, 1) },
     { "ghoul",         M("Ghoul",            12, 22, 30, 4, 1,  6, 2, { attacks = 2 }) },
     { "ghast",         M("Ghast",            13, 36, 30, 5, 1,  8, 3) },
-    { "giant spider",  M("Giant Spider",     14, 26, 30, 5, 1,  8, 3) },
+    { "giant spider",  M("Giant Spider",     14, 26, 30, 5, 1,  8, 3, { large = true }) },
     { "huge spider",   M("Giant Wolf Spider", 13, 11, 40, 5, 1, 4, 3) },
     { "black bear",    M("Black Bear",       11, 19, 30, 4, 1,  6, 2, { attacks = 2 }) },
-    { "brown bear",    M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2 }) },
-    { "cave bear",     M("Polar Bear",       12, 42, 40, 7, 1,  8, 5, { attacks = 2 }) },
-    { "bear",          M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2 }) },
+    { "brown bear",    M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2, large = true }) },
+    { "cave bear",     M("Polar Bear",       12, 42, 40, 7, 1,  8, 5, { attacks = 2, large = true }) },
+    { "bear",          M("Brown Bear",       11, 22, 40, 5, 1,  8, 3, { attacks = 2, large = true }) },
 }
 
 function BG5E.rules.monsterFor(name)
