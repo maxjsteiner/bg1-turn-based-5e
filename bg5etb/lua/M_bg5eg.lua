@@ -104,11 +104,45 @@ local function mouseOnMap()
 end
 G._mouseOnMap = mouseOnMap
 
+-- Records, during normal play, every change of the fields that might describe
+-- "a spell is waiting for its target", so one spell picked by the player
+-- tells us their real values. Kept in Baldur.lua, section 'BG5E Probe'
+-- (at most 60 lines per game session).
+local probeLast, probeCount = nil, 0
+local function probeLog()
+    if BG5E_AUTORUN or probeCount >= 60 then return end
+    local game = EngineGlobals.g_pBaldurChitin.m_pObjectGame
+    local function read(fn)
+        local ok, value = pcall(fn)
+        if ok then return tostring(value) end
+        return "?"
+    end
+    local parts = {
+        "state=" .. read(function() return game.m_nState end),
+        "barState=" .. read(function() return game.m_cButtonArray.m_nState end),
+        "tempCursor=" .. read(function() return game.m_tempCursor end),
+        "iconIndex=" .. read(function() return game.m_iconIndex end),
+        "icon=" .. read(function() return game.m_iconResRef:get() end),
+    }
+    local okS, sprite = pcall(EEex_Sprite_GetSelected)
+    if okS and sprite then
+        table.insert(parts, "useButton=" .. read(function() return sprite.m_currentUseButton.m_abilityId.m_res:get() end))
+        table.insert(parts, "targetAreaSize=" .. read(function() return sprite.m_targetAreaSize end))
+    end
+    local text = table.concat(parts, " ")
+    if text == probeLast then return end
+    probeLast = text
+    probeCount = probeCount + 1
+    pcall(Infinity_SetINIValue, "BG5E Probe", string.format("line%03d", probeCount), text)
+    pcall(Infinity_SetINIValue, "BG5E Probe", "count", probeCount)
+end
+
 local function previewTick(inWorld)
     if not G.previewEnabled or not inWorld then
         if area.preview then area.on, area.preview = false, false end
         return
     end
+    pcall(probeLog)
     local ok, data = pcall(targetedSpell)
     if not ok then G.probe.error = tostring(data) data = nil end
     if data and data.radius and data.radius > 0 then
