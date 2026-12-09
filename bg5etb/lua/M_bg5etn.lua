@@ -1021,6 +1021,10 @@ function BG5E.turn.start(anchorSprite)
         for _, entry in ipairs(order) do
             local sprite = EEex_GameObject_Get(entry.id)
             if sprite then convertMonster(entry, sprite) end
+            if sprite and entry.side == "party" and BG5E.rules and BG5E.rules.applyMaxHp then
+                local okH, noteH = pcall(BG5E.rules.applyMaxHp, sprite)
+                table.insert(BG5E.turn._log, string.format("HP: %s: %s", entry.name, tostring(noteH)))
+            end
         end
         local okV, before = pcall(EEex_Sprite_GetStat, anchor, 147)
         state.visionBefore = okV and before or "?"

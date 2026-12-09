@@ -436,6 +436,40 @@ function BG5E.rules.character(sprite)
     return sheet
 end
 
+-- Gives a party member the 5e hit point maximum (Max, 2026-12-08: apply
+-- them). The engine adds its own Constitution bonus on top of the stored
+-- base, so the base is moved by the difference between what the engine shows
+-- and what 5e wants. Field name ASSUMED; returns a note for the log.
+BG5E.rules.applyHitPoints = true
+function BG5E.rules.applyMaxHp(sprite)
+    if not BG5E.rules.applyHitPoints then return "off" end
+    local sheet = BG5E.rules.character(sprite)
+    local want, shown = sheet.maxHp5e, sheet.maxHp
+    if shown == want then return string.format("already %d", want) end
+    -- The shown maximum only follows on the engine's next refresh; never
+    -- shift the base twice for the same target in one session.
+    BG5E.rules._hpApplied = BG5E.rules._hpApplied or {}
+    if BG5E.rules._hpApplied[sprite.m_id] == want then return string.format("applied earlier (%d), engine shows %d", want, shown) end
+    BG5E.rules._hpApplied[sprite.m_id] = want
+    local tried = {}
+    for _, field in ipairs({ "m_maxHitPointsBase", "m_maxHitPoints", "m_nMaxHitPoints" }) do
+        local ok, base, now = pcall(function()
+            local base = sprite.m_baseStats[field]
+            if type(base) ~= "number" then error("no field") end
+            local new = math.max(1, base + (want - shown))
+            sprite.m_baseStats[field] = new
+            if sprite.m_baseStats.m_hitPoints > want then sprite.m_baseStats.m_hitPoints = want end
+            return base, new
+        end)
+        table.insert(tried, field .. "=" .. tostring(ok))
+        if ok then
+            return string.format("maximum shown %d, 5e %d; %s %d -> %d; hit points now %d",
+                shown, want, field, base, now, sprite.m_baseStats.m_hitPoints)
+        end
+    end
+    return "no field worked: " .. table.concat(tried, " ")
+end
+
 -- One line per fact, for the message window and the test log.
 function BG5E.rules.describe(sprite, name)
     local s = BG5E.rules.character(sprite)
@@ -447,7 +481,7 @@ function BG5E.rules.describe(sprite, name)
     return {
         string.format("%s: %s (class id %d, engine level stats %s), character level %d, proficiency bonus +%d, AC %d (%s), hit points %d/%d, initiative %+d",
             name or "?", s.class, s.classId, table.concat(s.rawLevels, "/"), s.level, s.proficiency, s.armorClass, s.armorDetail, s.hp, s.maxHp, s.initiative),
-        string.format("  5e experience %d (engine %d x %s), next level at %s; 5e hit point maximum %d (%s, Con %+d per level; not applied yet)",
+        string.format("  5e experience %d (engine %d x %s), next level at %s; 5e hit point maximum %d (%s, Con %+d per level)",
             s.xp, s.engineXp, tostring(BG5E.rules.xpFactor), tostring(s.nextXp or "-"), s.maxHp5e, table.concat(s.hitDice, " + "), s.mods.con),
         "  " .. table.concat(abilities, ", "),
         "  Saving throws (* = proficient): " .. table.concat(saves, ", "),
