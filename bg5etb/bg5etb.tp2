@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.59~
+VERSION ~0.0.60~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -105,6 +105,10 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
         END
       END
     END
+    PATCH_IF (bg5e_nameref >= 0) BEGIN
+      SPRINT bg5e_items ~%bg5e_items%BG5E.n("%SOURCE_RES%", %bg5e_nameref%)
+~
+    END
     PATCH_IF (bg5e_found = 1 OR bg5e_type = 2 OR bg5e_type = 12 OR bg5e_ench > 0 OR bg5e_type = 5 OR bg5e_type = 14 OR bg5e_type = 31 OR (bg5e_type >= 15 AND bg5e_type <= 30) OR bg5e_type = 44 OR bg5e_type = 57 OR bg5e_type = 69) BEGIN
       SPRINT bg5e_items ~%bg5e_items%BG5E.item("%SOURCE_RES%", %bg5e_type%, %bg5e_ench%, %bg5e_base%, %bg5e_bonus%, %bg5e_prof%, %bg5e_flags%, %bg5e_dtype%, %bg5e_nameref%)
 ~
@@ -148,6 +152,7 @@ BG5E.itemData = {}
 BG5E.itemFxData = {}
 -- Name string numbers of the items (identified name), for the screens.
 BG5E.itemNameRef = {}
+function BG5E.n(name, nameRef) BG5E.itemNameRef[string.upper(name)] = nameRef end
 function BG5E.item(name, itemType, ench, base, bonus, prof, flags, dtype, nameRef)
     BG5E.itemNameRef[string.upper(name)] = nameRef
     BG5E.itemData[string.upper(name)] = { type = itemType, ench = ench, base = base, bonus = bonus,

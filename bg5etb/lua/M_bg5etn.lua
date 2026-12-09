@@ -667,7 +667,12 @@ end
 
 local function speedOf(sprite)
     local monster = monsterOf(sprite)
-    return ((monster and monster.speed) or BG5E.turn.baseSpeedFeet) * BG5E.turn.speedFactor
+    local speed = ((monster and monster.speed) or BG5E.turn.baseSpeedFeet) * BG5E.turn.speedFactor
+    if not monster and BG5E.rules and BG5E.rules.itemBonuses then
+        local ok, bonuses = pcall(BG5E.rules.itemBonuses, sprite)
+        if ok and bonuses then speed = speed * (bonuses.speed or 1) end
+    end
+    return speed
 end
 
 -- One attack, resolved by us.
@@ -675,9 +680,10 @@ local function resolveAttack(attacker, target)
     local weapon = weaponOf(attacker)
     local level = math.max(1, statOf(attacker, 34, 1))
     local proficiency = 2 + math.floor((math.min(level, 20) - 1) / 4)
+    local attackerSheet = nil
     if sideOf(attacker) == "party" and BG5E.rules and BG5E.rules.character then
         local okS, sheet = pcall(BG5E.rules.character, attacker)
-        if okS and sheet then proficiency = sheet.proficiency end
+        if okS and sheet then proficiency, attackerSheet = sheet.proficiency, sheet end
     end
     local abilityMod = abilityModifier(statOf(attacker, weapon.ranged and 40 or 36, 10))
     local magic = 0
@@ -689,11 +695,13 @@ local function resolveAttack(attacker, target)
             weapon.count, weapon.dice = five.count, five.dice
             if five.ranged then weapon.ranged = true end
             local str, dex = abilityModifier(statOf(attacker, 36, 10)), abilityModifier(statOf(attacker, 40, 10))
+            -- The sheet's Strength counts 18/00 as 19.
+            if attackerSheet then str, dex = attackerSheet.mods.str, attackerSheet.mods.dex end
             if five.ranged and not five.finesse then abilityMod = dex
             elseif five.finesse then abilityMod = math.max(str, dex)
             else abilityMod = weapon.ranged and dex or str end
             magic = five.magic
-            weapon.bonus = magic
+            weapon.bonus = magic + (attackerSheet and attackerSheet.itemDamage or 0)
             weapon.damageType = five.damageType
             weapon.hitItems = five.hitItems
             weapon.info = (weapon.info or "") .. "; 5e: " .. five.detail
@@ -702,6 +710,10 @@ local function resolveAttack(attacker, target)
         end
     end
     local attackBonus = proficiency + abilityMod + magic
+    if attackerSheet then
+        -- Bracers and helmets that help (or hinder) attacks.
+        attackBonus = attackBonus + (attackerSheet.itemAttack or 0) + (weapon.ranged and (attackerSheet.itemRanged or 0) or 0)
+    end
     if sideOf(attacker) ~= "party" then
         -- A monster the rules table does not know: use whichever is better,
         -- the 5e-style bonus or its own THAC0 translated (THAC0 20 = +2), so

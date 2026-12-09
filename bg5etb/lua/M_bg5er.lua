@@ -401,9 +401,22 @@ local RESIST_BITS = {
 }
 local SAVE_ABILITY = { "con", "dex", "con", "dex", "wis" } -- death, wands, polymorph, breath, spells
 local function hasBit(value, bit) return math.floor(value / bit) % 2 == 1 end
+-- Worn items whose effect on attacks, damage, hit points or speed is not a
+-- save or a resistance (BG1 values kept; read from the game files).
+-- Ability score items need no entry: the engine changes the score itself
+-- and the sheet reads the changed score.
+local WORN_EXTRA = {
+    BRAC04 = { ranged = 2 },             -- The Dale's Protector: ranged attacks +2
+    BRAC09 = { attack = 1 },             -- Xarrnous's Second Sword Arm
+    BRAC10 = { attack = 1, damage = 2 }, -- Legacy of the Masters
+    BRAC08 = { attack = -10 },           -- Elander's Gloves of Misplacement (cursed)
+    BRAC11 = { attack = -5, damage = -5 }, -- Bracers of Binding (cursed)
+    HELM07 = { attack = 1, maxHp = 5 },  -- Helm of Balduran
+    BOOT01 = { speed = 2 },              -- The Paws of the Cheetah: double speed (5e Boots of Speed)
+}
 function BG5E.rules.itemBonuses(sprite)
     local out = { saveAll = 0, saves = { str = 0, dex = 0, con = 0, int = 0, wis = 0, cha = 0 },
-        resist = {}, items = {} }
+        resist = {}, items = {}, attack = 0, ranged = 0, damage = 0, maxHp = 0, speed = 1, timedSources = {} }
     if type(BG5E.itemFxData) ~= "table" then return out end
     local slots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
     local okS, weaponSlot = pcall(function() return sprite.m_equipment.m_selectedWeapon end)
@@ -411,6 +424,16 @@ function BG5E.rules.itemBonuses(sprite)
     for _, slot in ipairs(slots) do
         local ok, name = pcall(function() return sprite.m_equipment.m_items:get(slot).cResRef:get() end)
         local fx = ok and type(name) == "string" and BG5E.itemFxData[string.upper(name)] or nil
+        local worn = ok and type(name) == "string" and WORN_EXTRA[string.upper(name)] or nil
+        if worn then
+            local parts = {}
+            if worn.attack then out.attack = out.attack + worn.attack table.insert(parts, string.format("attacks %+d", worn.attack)) end
+            if worn.ranged then out.ranged = out.ranged + worn.ranged table.insert(parts, string.format("ranged attacks %+d", worn.ranged)) end
+            if worn.damage then out.damage = out.damage + worn.damage table.insert(parts, string.format("damage %+d", worn.damage)) end
+            if worn.maxHp then out.maxHp = out.maxHp + worn.maxHp table.insert(parts, string.format("hit points %+d", worn.maxHp)) end
+            if worn.speed then out.speed = out.speed * worn.speed table.insert(parts, "speed x" .. worn.speed) end
+            table.insert(out.items, BG5E.rules.itemName(name) .. ": " .. table.concat(parts, ", "))
+        end
         if fx then
             -- The part shared by all five old saves (the value nearest zero
             -- when they all point the same way) goes to every 5e save.
@@ -437,6 +460,65 @@ function BG5E.rules.itemBonuses(sprite)
             end
             table.insert(out.items, BG5E.rules.itemName(name) .. ": " .. table.concat(parts, ", "))
         end
+    end
+    -- Timed effects on the creature (potions now, spells later) are read
+    -- the same way: armour class, saves, resistances, attack and damage
+    -- changes, haste and slow. MY CHOICES: a set armour class counts as
+    -- 20 minus the old value, at most 18; save bonuses from timed effects
+    -- are capped at +5 in all; a percentage attack bonus (Potion of Heroism,
+    -- Potion of Power) counts as +2; haste is the 5e Haste (AC +2, double
+    -- speed, one more attack), slow the reverse (AC -2, half speed).
+    local timed, five, seen = {}, { 0, 0, 0, 0, 0 }, {}
+    pcall(function()
+        EEex_Utility_IterateCPtrList(sprite.m_timedEffectList, function(effect)
+            local id, p1, p2 = effect.m_effectId, effect.m_effectAmount, effect.m_dWFlags
+            local source = string.upper(effect.m_sourceRes:get() or "")
+            local used = true
+            if id == 0 and p2 == 16 then
+                if not out.acSet or p1 < out.acSet then out.acSet = p1 end
+            elseif id == 0 and p2 == 0 then out.acBonus = (out.acBonus or 0) + p1
+            elseif id >= 33 and id <= 37 then five[id - 32] = five[id - 32] + p1
+            elseif id == 325 then for i = 1, 5 do five[i] = five[i] + p1 end
+            elseif id == 54 and p2 == 0 then out.attack = out.attack + p1
+            elseif id == 54 and p2 == 2 then if not seen.percent then seen.percent = true out.attack = out.attack + 2 end
+            elseif id == 73 and p2 == 0 then out.damage = out.damage + p1
+            elseif id == 16 then out.haste = true
+            elseif id == 40 then out.slow = true
+            else
+                used = false
+                for _, bit in ipairs(RESIST_BITS) do
+                    local op = ({ [1] = 27, [2] = 28, [4] = 29, [8] = 30, [16] = 31, [32] = 86, [64] = 87, [128] = 88, [256] = 89, [512] = 173, [1024] = 166 })[bit[1]]
+                    if (id == op or (id == 84 and bit[1] == 8) or (id == 85 and bit[1] == 2)) and p1 > 0 then
+                        out.resist[bit[2]] = true
+                        used = true
+                    end
+                end
+            end
+            if used and source ~= "" and not timed[source] then
+                timed[source] = true
+                table.insert(out.timedSources, source)
+            end
+        end)
+    end)
+    do
+        local low, high = five[1], five[1]
+        for i = 2, 5 do low, high = math.min(low, five[i]), math.max(high, five[i]) end
+        local common = (low > 0 and low) or (high < 0 and high) or 0
+        if common > 5 then common = 5 end
+        out.saveAll = out.saveAll + common
+        for i = 1, 5 do
+            local rest = math.min(5, five[i]) - common
+            if rest ~= 0 then out.saves[SAVE_ABILITY[i]] = out.saves[SAVE_ABILITY[i]] + rest end
+        end
+    end
+    if out.haste and out.slow then out.haste, out.slow = nil, nil end
+    if out.haste then out.speed = out.speed * 2 end
+    if out.slow then out.speed = out.speed / 2 end
+    if #out.timedSources > 0 then
+        local names = {}
+        for _, source in ipairs(out.timedSources) do table.insert(names, BG5E.rules.itemName(source)) end
+        table.insert(out.items, "Lasting effects counted (" .. table.concat(names, ", ") .. ")"
+            .. (out.haste and ": hasted" or "") .. (out.slow and ": slowed" or ""))
     end
     return out
 end
@@ -698,6 +780,9 @@ function BG5E.rules.character(sprite)
     for _, key in ipairs(BG5E.rules.abilityOrder) do
         local score = stat(sprite, ABILITY_STAT[key], 10)
         if score <= 0 then score = 10 end
+        -- Old exceptional Strength: 18/00 is 19 in 5e terms (the Gauntlets of
+        -- Ogre Power value); lower percentages stay 18.
+        if key == "str" and score == 18 and stat(sprite, 37, 0) >= 100 then score = 19 end
         sheet.abilities[key] = score
         sheet.mods[key] = BG5E.rules.modifier(score)
         sheet.saves[key] = sheet.mods[key]
@@ -713,6 +798,8 @@ function BG5E.rules.character(sprite)
             sheet.saves[key] = sheet.saves[key] + bonuses.saveAll + bonuses.saves[key]
         end
         sheet.itemSaveAll = bonuses.saveAll
+        sheet.itemAttack, sheet.itemRanged, sheet.itemDamage = bonuses.attack, bonuses.ranged, bonuses.damage
+        sheet.itemMaxHp, sheet.itemSpeed = bonuses.maxHp, bonuses.speed
         sheet.itemNotes = bonuses.items
         for _, bit in ipairs(RESIST_BITS) do
             if bonuses.resist[bit[2]] then table.insert(sheet.resist, bit[2]) end
@@ -724,7 +811,21 @@ function BG5E.rules.character(sprite)
     sheet.armorDetail = "engine value turned around"
     local okA, ac, detail = pcall(BG5E.rules.armorClass, sprite, sheet.mods.dex)
     if okA and ac then sheet.armorClass, sheet.armorDetail = ac, detail end
-    sheet.maxHp5e = math.max(1, sheet.hpDice + sheet.level * sheet.mods.con)
+    if okB and bonuses then
+        if bonuses.acSet then
+            local floor = math.min(18, 20 - bonuses.acSet)
+            if floor > sheet.armorClass then
+                sheet.armorClass, sheet.armorDetail = floor, sheet.armorDetail .. ", raised to " .. floor .. " by a lasting effect"
+            end
+        end
+        local change = (bonuses.acBonus or 0) + (bonuses.haste and 2 or 0) - (bonuses.slow and 2 or 0)
+        if change ~= 0 then
+            sheet.armorClass = sheet.armorClass + change
+            sheet.armorDetail = sheet.armorDetail .. string.format(", lasting effects %+d", change)
+        end
+        sheet.haste = bonuses.haste
+    end
+    sheet.maxHp5e = math.max(1, sheet.hpDice + sheet.level * sheet.mods.con) + (sheet.itemMaxHp or 0)
     sheet.maxHp = stat(sprite, 1, 0)
     local okH, hp = pcall(function() return sprite.m_baseStats.m_hitPoints end)
     sheet.hp = okH and hp or 0
@@ -743,8 +844,9 @@ function BG5E.rules.character(sprite)
             sheet.spellAttack = sheet.proficiency + sheet.mods[five.casting]
         end
     end
-    sheet.meleeAttack = sheet.proficiency + sheet.mods.str
-    sheet.rangedAttack = sheet.proficiency + sheet.mods.dex
+    if sheet.haste then sheet.attacks = sheet.attacks + 1 end
+    sheet.meleeAttack = sheet.proficiency + sheet.mods.str + (sheet.itemAttack or 0)
+    sheet.rangedAttack = sheet.proficiency + sheet.mods.dex + (sheet.itemAttack or 0) + (sheet.itemRanged or 0)
     -- The weapon in hand, the way an attack with it is rolled.
     local okW, weapon = pcall(BG5E.rules.weapon, sprite)
     if okW and weapon then
@@ -752,8 +854,9 @@ function BG5E.rules.character(sprite)
         if weapon.ranged and not weapon.finesse then mod = sheet.mods.dex
         elseif weapon.finesse then mod = math.max(sheet.mods.str, sheet.mods.dex) end
         sheet.weaponName = weapon.name
-        sheet.weaponAttack = sheet.proficiency + mod + weapon.magic
-        local bonus = mod + weapon.magic
+        sheet.weaponAttack = sheet.proficiency + mod + weapon.magic + (sheet.itemAttack or 0)
+            + (weapon.ranged and (sheet.itemRanged or 0) or 0)
+        local bonus = mod + weapon.magic + (sheet.itemDamage or 0)
         sheet.weaponDamage = string.format("%dd%d%s %s", weapon.count, weapon.dice,
             bonus ~= 0 and string.format("%+d", bonus) or "", weapon.damageType or "")
         local okX, extra = pcall(BG5E.rules.onHitText, weapon.hitItems)
