@@ -427,8 +427,8 @@ function BG5E.rules.itemBonuses(sprite)
         local worn = ok and type(name) == "string" and WORN_EXTRA[string.upper(name)] or nil
         if worn then
             local parts = {}
-            if worn.attack then out.attack = out.attack + worn.attack table.insert(parts, string.format("attacks %+d", worn.attack)) end
-            if worn.ranged then out.ranged = out.ranged + worn.ranged table.insert(parts, string.format("ranged attacks %+d", worn.ranged)) end
+            if worn.attack then out.attack = out.attack + worn.attack table.insert(parts, string.format("attack rolls %+d", worn.attack)) end
+            if worn.ranged then out.ranged = out.ranged + worn.ranged table.insert(parts, string.format("ranged attack rolls %+d", worn.ranged)) end
             if worn.damage then out.damage = out.damage + worn.damage table.insert(parts, string.format("damage %+d", worn.damage)) end
             if worn.maxHp then out.maxHp = out.maxHp + worn.maxHp table.insert(parts, string.format("hit points %+d", worn.maxHp)) end
             if worn.speed then out.speed = out.speed * worn.speed table.insert(parts, "speed x" .. worn.speed) end
@@ -944,4 +944,94 @@ function BG5E.sheet()
     for _, line in ipairs(BG5E.rules.describe(sprite, okN and name or "?")) do
         Infinity_DisplayString("[BG5e] " .. line)
     end
+end
+
+
+-- What an item does under this mod's 5e rules, as lines of text for the
+-- item description screen. Built from the same data the combat code uses,
+-- so the text cannot drift from the rules. Returns nil for items the mod
+-- has nothing to say about (their old description still stands).
+local AMMO_NAME = { [5] = "arrows", [14] = "sling bullets", [31] = "crossbow bolts" }
+function BG5E.rules.itemText(resref)
+    resref = string.upper(resref or "")
+    local lines = {}
+    local d = type(BG5E.itemData) == "table" and BG5E.itemData[resref] or nil
+    local ench = d and math.max(0, math.min(3, d.ench or 0)) or 0
+    if d then
+        local kind = weaponKind(resref, d, false)
+        local prefix = string.sub(resref, 1, 4)
+        if AMMO_NAME[d.type] then
+            table.insert(lines, "Ammunition (" .. AMMO_NAME[d.type] .. "): uses the damage die of the weapon that shoots it."
+                .. (ench > 0 and string.format(" +%d to attack and damage rolls, added to the launcher's own bonus (at most +3 together).", ench) or ""))
+        elseif kind and d.type ~= 2 and d.type ~= 12 then
+            local traits = {}
+            if kind.finesse then table.insert(traits, "finesse (uses the better of Strength and Dexterity)") end
+            if kind.ranged then table.insert(traits, "ranged (uses Dexterity)") end
+            if d.twoHanded and not kind.ranged then table.insert(traits, "two-handed") end
+            local name = string.upper(string.sub(kind[1], 1, 1)) .. string.sub(kind[1], 2)
+            table.insert(lines, string.format("%s: %dd%d %s damage%s.", name, kind[2], kind[3],
+                kind.ranged and "piercing" or BG5E.rules.damageType(d.dtype),
+                #traits > 0 and (", " .. table.concat(traits, ", ")) or ""))
+            if resref == "AX1H04" or resref == "AX1H05" or resref == "AX1H18" then table.insert(lines, "Thrown, it counts as a handaxe: 1d6.") end
+            if ench > 0 then table.insert(lines, string.format("Magic weapon: +%d to attack and damage rolls.", ench)) end
+        elseif d.type == 12 then
+            table.insert(lines, string.format("Shield: +%d to Armor Class.", 2 + ench))
+        elseif d.type == 2 and prefix == "CLCK" then
+            if d.base >= 0 and d.base < 10 then
+                table.insert(lines, string.format("Robe: Armor Class %d + Dexterity modifier while worn (no armour).", math.min(13, 20 - d.base)))
+            end
+        elseif d.type == 2 and d.base >= 0 then
+            local natural = d.base + ench
+            local text
+            if prefix == "LEAT" then
+                if natural >= 8 then text = string.format("Leather armor (light): Armor Class %d + Dexterity modifier.", 11 + ench)
+                else text = string.format("Studded leather armor (light): Armor Class %d + Dexterity modifier.", 12 + math.max(ench, math.min(3, 7 - d.base))) end
+            elseif natural >= 8 then text = string.format("Leather armor (light): Armor Class %d + Dexterity modifier.", 11 + ench)
+            elseif natural == 7 then text = string.format("Studded leather armor (light): Armor Class %d + Dexterity modifier.", 12 + ench)
+            elseif natural == 6 then text = string.format("Hide armor (medium): Armor Class %d + Dexterity modifier (at most +2).", 12 + ench)
+            elseif natural == 5 then text = string.format("Chain mail (heavy): Armor Class %d, no Dexterity modifier.", 16 + ench)
+            elseif natural == 4 then text = string.format("Splint armor (heavy): Armor Class %d, no Dexterity modifier.", 17 + ench)
+            else text = string.format("Plate armor (heavy): Armor Class %d, no Dexterity modifier.", 18 + ench) end
+            table.insert(lines, text)
+        elseif d.base >= 0 then
+            table.insert(lines, "Bracers of defense: +2 to Armor Class while wearing no armour and no shield.")
+        end
+        if d.type ~= 2 and d.type ~= 12 and d.bonus > 0 then
+            table.insert(lines, string.format("+%d to Armor Class (such bonuses from rings, cloaks and the like add up to +3 at most).", d.bonus))
+        end
+    end
+    local fx = type(BG5E.itemFxData) == "table" and BG5E.itemFxData[resref] or nil
+    if fx then
+        local low, high = fx.saves[1], fx.saves[1]
+        for i = 2, 5 do low, high = math.min(low, fx.saves[i]), math.max(high, fx.saves[i]) end
+        local common = (low > 0 and low) or (high < 0 and high) or 0
+        if common ~= 0 then table.insert(lines, string.format("%+d to all saving throws.", common)) end
+        local extra = {}
+        for i = 1, 5 do
+            local rest, key = fx.saves[i] - common, SAVE_ABILITY[i]
+            if rest ~= 0 and (extra[key] == nil or math.abs(rest) > math.abs(extra[key])) then extra[key] = rest end
+        end
+        local longName = { con = "Constitution", dex = "Dexterity", wis = "Wisdom" }
+        for _, key in ipairs({ "dex", "con", "wis" }) do
+            if extra[key] then table.insert(lines, string.format("%+d to %s saving throws.", extra[key], longName[key])) end
+        end
+        local kinds = {}
+        for _, bit in ipairs(RESIST_BITS) do
+            if hasBit(fx.res or 0, bit[1]) and bit[2] ~= "magic" and bit[2] ~= "missile" then table.insert(kinds, bit[2]) end
+        end
+        if #kinds > 0 then table.insert(lines, "Resistance (half damage): " .. table.concat(kinds, ", ") .. ".") end
+        if hasBit(fx.res or 0, 256) then table.insert(lines, "Resistance (half damage) to piercing damage from ranged attacks.") end
+    end
+    local worn = WORN_EXTRA[resref]
+    if worn then
+        if worn.attack then table.insert(lines, string.format("%+d to attack rolls.", worn.attack)) end
+        if worn.ranged then table.insert(lines, string.format("%+d to ranged attack rolls.", worn.ranged)) end
+        if worn.damage then table.insert(lines, string.format("%+d to weapon damage.", worn.damage)) end
+        if worn.maxHp then table.insert(lines, string.format("%+d to the hit point maximum.", worn.maxHp)) end
+        if worn.speed then table.insert(lines, "Speed is doubled.") end
+    end
+    local okH, hit = pcall(BG5E.rules.onHitText, { resref })
+    if okH and hit ~= "" then table.insert(lines, "On a hit: " .. hit .. ".") end
+    if #lines == 0 then return nil end
+    return lines
 end

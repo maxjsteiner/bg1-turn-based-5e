@@ -258,7 +258,7 @@ local SCRIPT = {
             local function apply(id, amount, flags)
                 EEex_GameObject_ApplyEffect(who, { ["effectID"] = id, ["effectAmount"] = amount, ["dwFlags"] = flags,
                     ["targetType"] = 1, ["durationType"] = 0, ["duration"] = 120,
-                    ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["m_sourceRes"] = "BG5ETST" })
+                    ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["m_sourceRes"] = "BG5ELST" })
             end
             apply(0, 0, 16)
             for id = 33, 37 do apply(id, 2, 0) end
@@ -449,7 +449,10 @@ local SCRIPT = {
                 BG5E.turn._nameOf(who), now.armorClass, ctx.lastingAc, now.saves.str, ctx.lastingSave, now.attacks, ctx.lastingAttacks,
                 table.concat(now.resist, ",")))
             EEex_GameObject_ApplyEffect(who, { ["effectID"] = 321, ["targetType"] = 1, ["durationType"] = 1,
-                ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["res"] = "BG5ETST" })
+                ["sourceID"] = who.m_id, ["sourceTarget"] = who.m_id, ["res"] = "BG5ELST" })
+            local after = BG5E.rules.character(who)
+            out(string.format("LASTING removed from %s: AC %d (want %d), STR save %+d (want %+d), attacks %d (want %d)",
+                BG5E.turn._nameOf(who), after.armorClass, ctx.lastingAc, after.saves.str, ctx.lastingSave, after.attacks, ctx.lastingAttacks))
         end)
         try("who is around", function()
             -- Everyone within 1500 px, to see who is left out of the fight and why.
