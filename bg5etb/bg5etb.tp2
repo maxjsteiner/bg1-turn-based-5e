@@ -2,7 +2,7 @@
 // Phase 0 skeleton: installs one Lua file.
 BACKUP ~weidu_external/backup/bg5etb~
 SUPPORT ~the project repository~
-VERSION ~0.0.52~
+VERSION ~0.0.53~
 
 LANGUAGE ~English~ ~english~ ~bg5etb/lang/english/setup.tra~
 
@@ -124,7 +124,9 @@ COPY_EXISTING_REGEXP GLOB ~^.+\.itm$~ ~override~
             READ_LONG  (bg5e_o + 0x1c) bg5e_dn
             READ_LONG  (bg5e_o + 0x20) bg5e_ds
             READ_LONG  (bg5e_o + 0x24) bg5e_sv
-            SPRINT bg5e_items ~%bg5e_items%BG5E.itemHit("%SOURCE_RES%", %bg5e_dmg%, %bg5e_p1%, %bg5e_dn%, %bg5e_ds%, %bg5e_pr1%, %bg5e_pr2%, %bg5e_sv%)
+            SET bg5e_sv = bg5e_sv BAND 31
+            READ_BYTE  (bg5e_o + 0x02) bg5e_tg
+            SPRINT bg5e_items ~%bg5e_items%BG5E.itemHit("%SOURCE_RES%", %bg5e_dmg%, %bg5e_p1%, %bg5e_dn%, %bg5e_ds%, %bg5e_pr1%, %bg5e_pr2%, %bg5e_sv%, %bg5e_tg%)
 ~
           END
         END
@@ -149,7 +151,10 @@ end
 -- Extra damage on a hit: engine damage type (high word of the damage
 -- effect), fixed amount, dice, chance bounds, old saving throw type.
 BG5E.itemHitData = {}
-function BG5E.itemHit(name, dmg, fixed, count, sides, high, low, save)
+function BG5E.itemHit(name, dmg, fixed, count, sides, high, low, save, target)
+    -- target 2 = the creature hit; anything else (1 = the wielder, as on
+    -- Backbiter) is not extra damage to the enemy and is left out for now.
+    if (target or 2) ~= 2 then return end
     name = string.upper(name)
     BG5E.itemHitData[name] = BG5E.itemHitData[name] or {}
     table.insert(BG5E.itemHitData[name], { dmg = dmg, fixed = fixed, count = count, sides = sides,

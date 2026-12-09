@@ -445,11 +445,14 @@ function BG5E.rules.damageType(code) return DAMAGE_TYPE[code or 0] or "bludgeoni
 local HIT_TYPE = { [0] = "bludgeoning", [1] = "acid", [2] = "cold", [4] = "lightning", [8] = "fire",
     [16] = "piercing", [32] = "poison", [64] = "force", [128] = "piercing", [256] = "slashing",
     [512] = "fire", [1024] = "cold" }
+-- Cursed or odd items whose damage effect is not a plain bonus; they get
+-- hand-written rules later (SW1H19 The Vampire's Revenge).
+local HIT_SKIP = { SW1H19 = true }
 function BG5E.rules.onHitDamage(names, target, critical)
     local total, parts = 0, {}
     if type(BG5E.itemHitData) ~= "table" then return 0, "" end
     for _, name in ipairs(names or {}) do
-        for _, hit in ipairs(BG5E.itemHitData[name] or {}) do
+        for _, hit in ipairs((not HIT_SKIP[name]) and BG5E.itemHitData[name] or {}) do
             local kind = HIT_TYPE[hit.dmg]
             local chance = math.min(100, hit.high - hit.low + 1)
             if kind and hit.save == 0 and (chance >= 100 or math.random(1, 100) <= chance) then
